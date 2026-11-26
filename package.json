@@ -1,0 +1,22 @@
+{
+  "name": "diulire.ai",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Diulire.AI · AI 解读站全栈 monorepo（Web 前端 + Admin 管理后台 + Server 后端）",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,web,admin -c magenta,cyan,yellow \"npm --workspace=@diulire/server run dev\" \"npm --workspace=@diulire/web run dev\" \"npm --workspace=@diulire/admin run dev\"",
+    "dev:server": "npm --workspace=@diulire/server run dev",
+    "dev:web": "npm --workspace=@diulire/web run dev",
+    "dev:admin": "npm --workspace=@diulire/admin run dev",
+    "seed": "npm --workspace=@diulire/server run seed",
+    "build": "npm --workspace=@diulire/shared run build && npm --workspace=@diulire/server run build && npm --workspace=@diulire/web run build && npm --workspace=@diulire/admin run build",
+    "typecheck": "npm --workspace=@diulire/shared run build && npm --workspace=@diulire/server run typecheck && npm --workspace=@diulire/web run typecheck && npm --workspace=@diulire/admin run typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

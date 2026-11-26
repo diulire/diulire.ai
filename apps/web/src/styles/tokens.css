@@ -1,0 +1,79 @@
+:root {
+  --bg: #ffffff;
+  --bg-2: #f7f7f8;
+  --bg-3: #efeff1;
+  --raise: #ffffff;
+  --ink: #0b0b0c;
+  --ink-2: #4a4a52;
+  --ink-3: #8b8b94;
+  --line: rgba(12, 12, 14, 0.085);
+  --line-2: rgba(12, 12, 14, 0.16);
+  --rose: #e54873;
+  --rose-hover: #d13862;
+  --rose-soft: #fdedf2;
+  --gold: #9a6a0c;
+  --gold-soft: #fbf1db;
+  --ok: #147a4a;
+  --ok-soft: #e6f4ec;
+  --slate-accent: #3d5a80;
+  --slate-soft: #edf2f8;
+  --amber: #c26d1f;
+  --amber-soft: #fdf2e6;
+
+  --sh-1: 0 1px 2px rgba(12, 12, 14, 0.05);
+  --sh-2: 0 8px 24px -12px rgba(12, 12, 14, 0.12), 0 1px 3px rgba(12, 12, 14, 0.06);
+  --sh-3: 0 2px 6px rgba(12, 12, 14, 0.06), 0 28px 64px -22px rgba(12, 12, 14, 0.28);
+
+  --side-w: 252px;
+  --font-sans: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
+}
+
+html.dark {
+  --bg: #161619;
+  --bg-2: #1d1d21;
+  --bg-3: #27272c;
+  --raise: #202025;
+  --ink: #ececef;
+  --ink-2: #adadb6;
+  --ink-3: #7d7d88;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-2: rgba(255, 255, 255, 0.15);
+  --rose: #f2638b;
+  --rose-hover: #ff7a9f;
+  --rose-soft: rgba(242, 99, 139, 0.14);
+  --gold: #e3b257;
+  --gold-soft: rgba(227, 178, 87, 0.14);
+  --ok: #4cc58c;
+  --ok-soft: rgba(76, 197, 140, 0.14);
+  --slate-accent: #7aa7d9;
+  --slate-soft: rgba(122, 167, 217, 0.14);
+  --amber: #e69c52;
+  --amber-soft: rgba(230, 156, 82, 0.14);
+
+  --sh-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --sh-2: 0 10px 28px -12px rgba(0, 0, 0, 0.55);
+  --sh-3: 0 2px 6px rgba(0, 0, 0, 0.45), 0 32px 72px -24px rgba(0, 0, 0, 0.85);
+}
+
+/* Article reading paper modes */
+.paper-warm {
+  --article-bg: #f4f1ea;
+  --article-ink: #1c1917;
+  --article-ink-2: #57534e;
+}
+.paper-sage {
+  --article-bg: #ebf2ea;
+  --article-ink: #16241a;
+  --article-ink-2: #425949;
+}
+.paper-night {
+  --article-bg: #151518;
+  --article-ink: #e5e5e8;
+  --article-ink-2: #a5a5b0;
+}

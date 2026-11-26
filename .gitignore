@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build/
+.vite/
+*.log
+.env
+.env.local
+.DS_Store
+apps/server/data/*.db
+apps/server/data/*.db-shm
+apps/server/data/*.db-wal
