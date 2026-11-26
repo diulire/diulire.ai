@@ -14,7 +14,7 @@ import {
   Type,
 } from 'lucide-react';
 import type { Article } from '@diulire/shared';
-import { apiFetch, formatCnDate } from '../lib/api';
+import { apiFetch, formatCnDate, resolveAssetUrl } from '../lib/api';
 import { useApp } from '../context/AppContext';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
 
@@ -231,7 +231,7 @@ export function ArticleDetailPage() {
           {/* COVER IMAGE */}
           {article.cover_image && (
             <div style={{ borderRadius: 18, overflow: 'hidden', border: '1px solid var(--line)', marginBottom: 28 }}>
-              <img src={article.cover_image} alt={article.title} style={{ width: '100%', maxHeight: 380, objectFit: 'cover' }} />
+              <img src={resolveAssetUrl(article.cover_image)} alt={article.title} style={{ width: '100%', maxHeight: 380, objectFit: 'cover' }} />
             </div>
           )}
 

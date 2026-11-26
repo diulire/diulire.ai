@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BrowserRouter, NavLink, Route, Routes } from 'react-router-dom';
+import { HashRouter, NavLink, Route, Routes } from 'react-router-dom';
 import {
   BookOpen,
   CalendarDays,
@@ -7,8 +7,10 @@ import {
   Headphones,
   LayoutDashboard,
   LogOut,
+  Menu,
   Newspaper,
   Settings,
+  X,
 } from 'lucide-react';
 import type { UserProfile } from '@diulire/shared';
 import { adminFetch, getAdminToken, setAdminToken } from './lib/api';
@@ -24,6 +26,7 @@ export function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [checking, setChecking] = useState(true);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -56,18 +59,24 @@ export function App() {
   }
 
   return (
-    <BrowserRouter>
+    <HashRouter>
       <div className="adm-shell">
-        <aside className="adm-side">
-          <div className="adm-brand">
-            <span className="adm-brand-badge">D</span>
-            <div>
-              <div>Diulire.AI</div>
-              <div style={{ fontSize: 11, fontWeight: 500, color: 'var(--ink-3)' }}>Admin CMS</div>
+        {mobileNavOpen && <div className="adm-overlay" onClick={() => setMobileNavOpen(false)} />}
+        <aside className={`adm-side ${mobileNavOpen ? 'open' : ''}`}>
+          <div className="adm-brand" style={{ justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span className="adm-brand-badge">D</span>
+              <div>
+                <div>Diulire.AI</div>
+                <div style={{ fontSize: 11, fontWeight: 500, color: 'var(--ink-3)' }}>Admin CMS</div>
+              </div>
             </div>
+            <button type="button" className="adm-mobile-only" onClick={() => setMobileNavOpen(false)} aria-label="关闭菜单">
+              <X size={18} />
+            </button>
           </div>
 
-          <nav className="adm-nav">
+          <nav className="adm-nav" onClick={(e) => { if ((e.target as HTMLElement).closest('a')) setMobileNavOpen(false); }}>
             <div className="adm-nav-sec">总览</div>
             <NavLink to="/" end className={({ isActive }) => `adm-nav-item ${isActive ? 'active' : ''}`}>
               <LayoutDashboard size={16} /> 数据概览
@@ -112,8 +121,13 @@ export function App() {
 
         <div className="adm-main">
           <header className="adm-topbar">
-            <div style={{ fontSize: 13, color: 'var(--ink-3)' }}>
-              Diulire.AI 管理后台 · 实时直连 SQLite 数据库
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button type="button" className="adm-mobile-only" onClick={() => setMobileNavOpen(true)} aria-label="打开菜单">
+                <Menu size={18} />
+              </button>
+              <div style={{ fontSize: 13, color: 'var(--ink-3)' }}>
+                Diulire.AI 管理后台 · 实时直连 SQLite 数据库
+              </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <span className="adm-badge ok">{user.role.toUpperCase()}</span>
@@ -135,6 +149,6 @@ export function App() {
         </div>
       </div>
       {toastMsg && <div className="adm-toast">{toastMsg}</div>}
-    </BrowserRouter>
+    </HashRouter>
   );
 }

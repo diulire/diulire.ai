@@ -377,7 +377,8 @@ img {
   gap: 8px;
 }
 
-.dl-mobile-menu-btn {
+.dl-mobile-menu-btn,
+.dl-mobile-close-btn {
   display: none;
 }
 
@@ -931,8 +932,12 @@ img {
     z-index: 55;
     background: rgba(0, 0, 0, 0.45);
   }
-  .dl-mobile-menu-btn {
+  .dl-mobile-menu-btn,
+  .dl-mobile-close-btn {
     display: inline-flex;
+  }
+  .dl-desktop-fold-btn {
+    display: none;
   }
   .dl-featured-card {
     grid-template-columns: 1fr;

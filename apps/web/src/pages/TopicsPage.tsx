@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Layers } from 'lucide-react';
 import type { Topic } from '@diulire/shared';
-import { apiFetch, formatShortDate } from '../lib/api';
+import { apiFetch, formatShortDate, resolveAssetUrl } from '../lib/api';
 
 export function TopicsPage() {
   const [topics, setTopics] = useState<Topic[]>([]);
@@ -45,7 +45,7 @@ export function TopicsPage() {
               </span>
             </div>
             <div className="dl-featured-cover">
-              <img src={hero.cover_image || '/images/topic-agents.jpg'} alt={hero.title} />
+              <img src={resolveAssetUrl(hero.cover_image || '/images/topic-agents.jpg')} alt={hero.title} />
             </div>
           </Link>
         </section>
@@ -70,7 +70,7 @@ export function TopicsPage() {
             >
               <div style={{ aspectRatio: '16 / 9', overflow: 'hidden', background: 'var(--bg-2)' }}>
                 <img
-                  src={t.cover_image || '/images/topic-agents.jpg'}
+                  src={resolveAssetUrl(t.cover_image || '/images/topic-agents.jpg')}
                   alt={t.title}
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />

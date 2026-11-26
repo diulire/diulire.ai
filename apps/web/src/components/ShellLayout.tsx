@@ -120,26 +120,39 @@ export function ShellLayout({ children }: { children: React.ReactNode }) {
       {/* LEFT SIDEBAR */}
       <aside className={`dl-side ${mobileOpen ? 'open' : ''}`} aria-label="主导航">
         <div className="dl-side-top">
-          <Link to="/" className="dl-brand" aria-label="Diulire.AI 首页">
+          <Link to="/" className="dl-brand" aria-label="Diulire.AI 首页" onClick={() => setMobileOpen(false)}>
             <span className="dl-brand-mark">D</span>
             <span className="dl-brand-text">Diulire.AI</span>
           </Link>
 
           <button
             type="button"
-            className="dl-icon-btn"
+            className="dl-icon-btn dl-desktop-fold-btn"
             onClick={toggleFold}
             title={folded ? '展开侧栏 (⌘\\)' : '收起侧栏 (⌘\\)'}
             aria-label="切换侧栏"
           >
             {folded ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
           </button>
+
+          <button
+            type="button"
+            className="dl-icon-btn dl-mobile-close-btn"
+            onClick={() => setMobileOpen(false)}
+            title="关闭导航栏"
+            aria-label="关闭导航栏"
+          >
+            <X size={18} />
+          </button>
         </div>
 
         <button
           type="button"
           className="dl-search-trigger"
-          onClick={() => setCmdkOpen(true)}
+          onClick={() => {
+            setMobileOpen(false);
+            setCmdkOpen(true);
+          }}
           title="搜索或问 Diulire (⌘K)"
         >
           <Search size={15} />
@@ -147,7 +160,11 @@ export function ShellLayout({ children }: { children: React.ReactNode }) {
           <kbd className="dl-search-kbd">⌘K</kbd>
         </button>
 
-        <nav className="dl-side-scroll">
+        <nav className="dl-side-scroll" onClick={(e) => {
+          if ((e.target as HTMLElement).closest('a')) {
+            setMobileOpen(false);
+          }
+        }}>
           <NavLink to="/" end className={({ isActive }) => `dl-nav-item ${isActive ? 'active' : ''}`} title="今天">
             <Home size={16} />
             <span className="dl-nav-label">今天</span>

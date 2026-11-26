@@ -1,4 +1,13 @@
-const API_BASE = import.meta.env.VITE_API_BASE || '/api';
+function resolveApiBase(): string {
+  if (import.meta.env.VITE_API_BASE) return import.meta.env.VITE_API_BASE;
+  try {
+    const cleanUrl = window.location.href.replace(/#.*$/, '').replace(/\?.*$/, '');
+    const dirUrl = cleanUrl.endsWith('/') ? cleanUrl : cleanUrl.replace(/\/[^/]*$/, '/');
+    return new URL('api', dirUrl).pathname.replace(/\/$/, '');
+  } catch {
+    return '/api';
+  }
+}
 
 export function getAdminToken(): string | null {
   return localStorage.getItem('diulire-admin-token');
@@ -18,7 +27,7 @@ export async function adminFetch<T>(path: string, init: RequestInit = {}): Promi
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const res = await fetch(`${resolveApiBase()}${path}`, { ...init, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error((data as { error?: string }).error || `请求失败 (${res.status})`);

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Copy, Headphones, Lock, Pause, Play, Rss } from 'lucide-react';
 import type { PodcastEpisode } from '@diulire/shared';
-import { apiFetch, formatShortDate } from '../lib/api';
+import { apiFetch, formatShortDate, resolveAssetUrl } from '../lib/api';
 import { useApp } from '../context/AppContext';
 
 export function PodcastPage() {
@@ -28,7 +28,7 @@ export function PodcastPage() {
       <header className="dl-page-head">
         <div className="dl-featured-card" style={{ gridTemplateColumns: '160px 1fr' }}>
           <img
-            src="/images/podcast-cover.jpg"
+            src={resolveAssetUrl('/images/podcast-cover.jpg')}
             alt="Diulire 播客封面"
             style={{ width: 160, height: 160, borderRadius: 20, objectFit: 'cover' }}
           />

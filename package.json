@@ -13,6 +13,7 @@
     "dev:web": "npm --workspace=@diulire/web run dev",
     "dev:admin": "npm --workspace=@diulire/admin run dev",
     "seed": "npm --workspace=@diulire/server run seed",
+    "start:all": "node apps/server/dist/serve-all.js",
     "build": "npm --workspace=@diulire/shared run build && npm --workspace=@diulire/server run build && npm --workspace=@diulire/web run build && npm --workspace=@diulire/admin run build",
     "typecheck": "npm --workspace=@diulire/shared run build && npm --workspace=@diulire/server run typecheck && npm --workspace=@diulire/web run typecheck && npm --workspace=@diulire/admin run typecheck"
   },

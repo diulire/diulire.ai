@@ -414,6 +414,14 @@ button {
   box-shadow: var(--sh-2);
 }
 
+.adm-mobile-only {
+  display: none;
+}
+
+.adm-overlay {
+  display: none;
+}
+
 @media (max-width: 960px) {
   .adm-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -421,7 +429,37 @@ button {
   .adm-grid-2 {
     grid-template-columns: 1fr;
   }
+  .adm-mobile-only {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+  }
+  .adm-overlay {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgba(0, 0, 0, 0.42);
+  }
   .adm-side {
-    width: 200px;
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 50;
+    width: 248px;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+  }
+  .adm-side.open {
+    transform: translateX(0);
+  }
+  .adm-topbar,
+  .adm-content {
+    padding-left: 16px;
+    padding-right: 16px;
   }
 }

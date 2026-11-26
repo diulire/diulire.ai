@@ -25,7 +25,7 @@ import type {
   Topic,
   WeeklyIssue,
 } from '@diulire/shared';
-import { apiFetch, formatShortDate } from '../lib/api';
+import { apiFetch, formatShortDate, resolveAssetUrl } from '../lib/api';
 import { useApp } from '../context/AppContext';
 
 interface HomeData {
@@ -50,12 +50,18 @@ export function HomePage() {
   const { playPodcast, setSubscribeModalOpen } = useApp();
   const navigate = useNavigate();
   const [data, setData] = useState<HomeData | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [askInput, setAskInput] = useState('');
 
-  useEffect(() => {
+  const loadHome = () => {
+    setError(null);
     apiFetch<HomeData>('/home')
       .then(setData)
-      .catch(() => {});
+      .catch((err: Error) => setError(err.message || '加载失败'));
+  };
+
+  useEffect(() => {
+    loadHome();
   }, []);
 
   const handleQuickAsk = (e: React.FormEvent) => {
@@ -63,6 +69,20 @@ export function HomePage() {
     if (!askInput.trim()) return;
     navigate(`/ask?q=${encodeURIComponent(askInput.trim())}`);
   };
+
+  if (error) {
+    return (
+      <div className="dl-wrap" style={{ paddingTop: 64 }}>
+        <div className="dl-card" style={{ padding: 28, textAlign: 'center' }}>
+          <h3 style={{ margin: '0 0 8px' }}>暂时无法连接 Diulire.AI 后端服务</h3>
+          <p style={{ margin: '0 0 16px', color: 'var(--ink-2)', fontSize: 14 }}>{error}</p>
+          <button type="button" className="dl-btn rose sm" onClick={loadHome}>
+            重新加载
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!data) {
     return (
@@ -163,7 +183,7 @@ export function HomePage() {
             </div>
 
             <Link to={`/article/${featured_article.slug}`} className="dl-featured-cover">
-              <img src={featured_article.cover_image || '/images/hero-editorial.jpg'} alt={featured_article.title} />
+              <img src={resolveAssetUrl(featured_article.cover_image || '/images/hero-editorial.jpg')} alt={featured_article.title} />
             </Link>
           </div>
         </section>
@@ -229,7 +249,7 @@ export function HomePage() {
                 }}
               >
                 <img
-                  src="/images/podcast-cover.jpg"
+                  src={resolveAssetUrl('/images/podcast-cover.jpg')}
                   alt="Diulire 播客封面"
                   style={{ width: 88, height: 88, borderRadius: 16, objectFit: 'cover', flexShrink: 0 }}
                 />
@@ -348,7 +368,7 @@ export function HomePage() {
             >
               <div style={{ aspectRatio: '16 / 9', overflow: 'hidden', background: 'var(--bg-2)' }}>
                 <img
-                  src={topic.cover_image || '/images/topic-agents.jpg'}
+                  src={resolveAssetUrl(topic.cover_image || '/images/topic-agents.jpg')}
                   alt={topic.title}
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />

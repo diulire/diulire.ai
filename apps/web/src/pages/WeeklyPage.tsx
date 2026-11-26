@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { Article, WeeklyIssue } from '@diulire/shared';
-import { apiFetch, formatShortDate } from '../lib/api';
+import { apiFetch, formatShortDate, resolveAssetUrl } from '../lib/api';
 
 const LINE_COLORS: Record<string, string> = {
   深度: '#e54873',
@@ -113,7 +113,7 @@ export function WeeklyPage() {
               <p style={{ margin: 0, color: 'var(--ink-2)', fontSize: 14.5 }}>{current.cover_article.summary}</p>
             </div>
             <div className="dl-featured-cover">
-              <img src="/images/weekly-cover.jpg" alt={current.cover_article.title} />
+              <img src={resolveAssetUrl('/images/weekly-cover.jpg')} alt={current.cover_article.title} />
             </div>
           </Link>
         </section>

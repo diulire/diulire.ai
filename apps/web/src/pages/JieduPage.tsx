@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, Headphones, Search } from 'lucide-react';
 import { ARTICLE_CATEGORIES, type Article } from '@diulire/shared';
-import { apiFetch, formatCnDate, formatShortDate } from '../lib/api';
+import { apiFetch, formatCnDate, formatShortDate, resolveAssetUrl } from '../lib/api';
 
 export function JieduPage() {
   const [articles, setArticles] = useState<Article[]>([]);
@@ -143,7 +143,7 @@ export function JieduPage() {
               </span>
             </div>
             <div className="dl-featured-cover">
-              <img src={featured.cover_image || '/images/hero-editorial.jpg'} alt={featured.title} />
+              <img src={resolveAssetUrl(featured.cover_image || '/images/hero-editorial.jpg')} alt={featured.title} />
             </div>
           </Link>
         </section>
