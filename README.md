@@ -81,3 +81,18 @@ npm run seed
 | 管理员 | `admin@diulire.ai` | `admin123456` | Admin 后台 + Web 年度会员 |
 | 年度会员 | `member@diulire.ai` | `member123456` | Web 年度会员全权益 |
 | 免费读者 | `reader@diulire.ai` | `reader123456` | Web 免费账号（可用激活码 `DIULIRE2026` 升级） |
+
+### Google 账号登录配置
+
+项目已集成 **Google Identity Services (GIS) + 后端 ID Token 验签**：
+
+1. 在 [Google Cloud Console](https://console.cloud.google.com/apis/credentials) 创建 **OAuth 2.0 Client ID**（应用类型选 **Web application**）。
+2. 在 **Authorized JavaScript origins** 中添加：
+   - `http://localhost:5173`
+   - `http://localhost:5174`（如需在 Admin 后台使用 Google 登录）
+3. 在仓库根目录复制 `.env.example` 为 `.env` 并填入 `GOOGLE_CLIENT_ID`：
+   ```bash
+   cp .env.example .env
+   # 编辑 .env，设置 GOOGLE_CLIENT_ID=你的客户端ID.apps.googleusercontent.com
+   ```
+4. 重启 `npm run dev` 即可在登录/注册弹窗中一键使用 Google 账号授权登录。

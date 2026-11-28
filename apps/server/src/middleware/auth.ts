@@ -8,6 +8,8 @@ export interface AuthUser {
   id: number;
   email: string;
   name: string;
+  avatar_url: string | null;
+  auth_provider: 'password' | 'google';
   role: 'user' | 'editor' | 'admin';
   membership_tier: 'free' | 'monthly' | 'yearly';
   membership_expires_at: string | null;
@@ -27,7 +29,7 @@ export function signToken(userId: number): string {
 export function getUserById(id: number): AuthUser | null {
   const row = db
     .prepare(
-      'SELECT id, email, name, role, membership_tier, membership_expires_at, ask_quota_used, created_at FROM users WHERE id = ?'
+      'SELECT id, email, name, google_sub, avatar_url, role, membership_tier, membership_expires_at, ask_quota_used, created_at FROM users WHERE id = ?'
     )
     .get(id);
   if (!row) return null;
@@ -37,6 +39,8 @@ export function getUserById(id: number): AuthUser | null {
     id: Number(r.id),
     email: String(r.email),
     name: String(r.name),
+    avatar_url: r.avatar_url ? String(r.avatar_url) : null,
+    auth_provider: r.google_sub ? 'google' : 'password',
     role: (r.role as AuthUser['role']) || 'user',
     membership_tier: tier,
     membership_expires_at: r.membership_expires_at ? String(r.membership_expires_at) : null,

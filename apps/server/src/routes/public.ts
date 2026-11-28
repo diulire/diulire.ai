@@ -1,9 +1,43 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import type { DailyBriefItem } from '@diulire/shared';
 import { db, mapArticleRow, normalizeRow, safeJsonParse } from '../db/schema.js';
 import { optionalAuth, type AuthRequest } from '../middleware/auth.js';
+import { getLocalDateIso } from '../pipeline/runner.js';
 
 export const publicRouter = Router();
+
+const WEEKDAYS_CN = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+function formatSqlLocalDateTime(date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const ss = String(date.getSeconds()).padStart(2, '0');
+  return `${y}-${m}-${d} ${hh}:${mm}:${ss}`;
+}
+
+function normalizeSinceParam(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(trimmed)) return trimmed;
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return formatSqlLocalDateTime(parsed);
+}
+
+function extractTimeHHmm(raw: string): string {
+  const m = raw.match(/(\d{2}):(\d{2})/);
+  if (m) return `${m[1]}:${m[2]}`;
+  const d = new Date(raw);
+  if (!Number.isNaN(d.getTime())) {
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+  return '08:00';
+}
 
 function getSettingsMap(): Record<string, string> {
   const rows = db.prepare('SELECT key, value FROM site_settings').all() as Record<string, unknown>[];
@@ -31,7 +65,7 @@ publicRouter.get('/settings', (_req, res) => {
 });
 
 // Home aggregation endpoint (今天)
-publicRouter.get('/home', (_req, res) => {
+publicRouter.get('/home', optionalAuth, (req: AuthRequest, res) => {
   const featuredRow =
     db
       .prepare("SELECT * FROM articles WHERE status = 'published' AND is_featured = 1 ORDER BY published_at DESC LIMIT 1")
@@ -56,7 +90,7 @@ publicRouter.get('/home', (_req, res) => {
         const r = normalizeRow<Record<string, unknown>>(latestDailyRow);
         return {
           ...r,
-          items: safeJsonParse(r.items, []),
+          items: safeJsonParse<DailyBriefItem[]>(r.items, []),
         };
       })()
     : null;
@@ -106,10 +140,9 @@ publicRouter.get('/home', (_req, res) => {
   >[];
   const studioProducts = studioRows.map((row) => normalizeRow(row));
 
-  const inspirationRows = db.prepare('SELECT * FROM inspirations ORDER BY published_at DESC LIMIT 3').all() as Record<
-    string,
-    unknown
-  >[];
+  const inspirationRows = db
+    .prepare("SELECT * FROM inspirations WHERE status = 'published' ORDER BY published_at DESC LIMIT 6")
+    .all() as Record<string, unknown>[];
   const inspirations = inspirationRows.map((row) => {
     const r = normalizeRow<Record<string, unknown>>(row);
     return {
@@ -118,24 +151,153 @@ publicRouter.get('/home', (_req, res) => {
       is_member_only: Boolean(r.is_member_only),
     };
   });
+  const totalInspirations = (
+    db.prepare("SELECT COUNT(*) as c FROM inspirations WHERE status = 'published'").get() as { c: number }
+  ).c;
+
+  // 实时「今天」看板聚合统计
+  const now = new Date();
+  const dateIso = getLocalDateIso(now);
+  const dateLabel = `${now.getMonth() + 1} 月 ${now.getDate()} 日 ${WEEKDAYS_CN[now.getDay()]}`;
+
+  const mappedFeatured = featuredRow ? mapArticleRow(featuredRow as Record<string, unknown>) : null;
+  const mappedLatest = latestRows.map(mapArticleRow);
+
+  const todayPublishedArticles = (
+    db
+      .prepare("SELECT COUNT(*) as c FROM articles WHERE status = 'published' AND substr(published_at, 1, 10) = ?")
+      .get(dateIso) as { c: number }
+  ).c;
+
+  const latestArticleDate = mappedLatest[0]?.published_at?.slice(0, 10) || dateIso;
+  const latestBatchArticles =
+    todayPublishedArticles > 0
+      ? todayPublishedArticles
+      : Math.max(
+          1,
+          (
+            db
+              .prepare("SELECT COUNT(*) as c FROM articles WHERE status = 'published' AND substr(published_at, 1, 10) = ?")
+              .get(latestArticleDate) as { c: number }
+          ).c
+        );
+
+  const sevenDaysAgo = formatSqlLocalDateTime(new Date(now.getTime() - 7 * 86400_000));
+  const recent7dArticles = (
+    db
+      .prepare("SELECT COUNT(*) as c FROM articles WHERE status = 'published' AND published_at >= ?")
+      .get(sevenDaysAgo) as { c: number }
+  ).c;
+
+  // 最近一次成功或已抓取的流水线记录（用于漏斗「读完 -> 留下」真实统计）
+  const latestRunRow = db
+    .prepare('SELECT raw_scanned, raw_kept, finished_at, started_at FROM pipeline_runs WHERE raw_scanned > 0 ORDER BY id DESC LIMIT 1')
+    .get();
+  const latestRun = latestRunRow
+    ? normalizeRow<{ raw_scanned: number; raw_kept: number; finished_at: string | null; started_at: string }>(
+        latestRunRow
+      )
+    : null;
+
+  const dailyTotalItems = latestDaily?.items.length || 0;
+  const funnelKept = Math.max(dailyTotalItems, latestRun?.raw_kept || 0);
+  const funnelScanned = latestRun?.raw_scanned
+    ? Math.max(latestRun.raw_scanned, funnelKept)
+    : totalArticles + dailyTotalItems + totalInspirations;
+
+  // 最近真实更新时间
+  const tsCandidates = [
+    mappedFeatured?.updated_at,
+    mappedLatest[0]?.updated_at,
+    latestDaily ? String((latestDaily as Record<string, unknown>).updated_at || '') : '',
+    inspirations[0] ? String((inspirations[0] as Record<string, unknown>).published_at || '') : '',
+    latestRun?.finished_at || '',
+  ].filter(Boolean) as string[];
+  tsCandidates.sort((a, b) => b.localeCompare(a));
+  const updatedAt = tsCandidates[0] || formatSqlLocalDateTime(now);
+
+  // 「比你上次来，多了 X 篇解读、Y 件灵感、Z 条日报」真实计算
+  const querySince = typeof req.query.since === 'string' ? req.query.since : null;
+  let userLastSeen: string | null = null;
+  if (req.user) {
+    const uRow = db.prepare('SELECT last_seen_at FROM users WHERE id = ?').get(req.user.id) as
+      | { last_seen_at?: string | null }
+      | undefined;
+    userLastSeen = uRow?.last_seen_at || null;
+  }
+  const effectiveSince = normalizeSinceParam(querySince || userLastSeen);
+  let sinceDelta: { articles: number; inspirations: number; daily_items: number } | null = null;
+  if (effectiveSince) {
+    const newArticles = (
+      db
+        .prepare("SELECT COUNT(*) as c FROM articles WHERE status = 'published' AND published_at > ?")
+        .get(effectiveSince) as { c: number }
+    ).c;
+    const newInspirations = (
+      db
+        .prepare("SELECT COUNT(*) as c FROM inspirations WHERE status = 'published' AND published_at > ?")
+        .get(effectiveSince) as { c: number }
+    ).c;
+    const newBriefRows = db
+      .prepare("SELECT items FROM daily_briefs WHERE status = 'published' AND updated_at > ?")
+      .all(effectiveSince) as Array<{ items: string }>;
+    const newDailyItems = newBriefRows.reduce((sum, row) => sum + safeJsonParse<DailyBriefItem[]>(row.items, []).length, 0);
+    sinceDelta = {
+      articles: newArticles,
+      inspirations: newInspirations,
+      daily_items: newDailyItems,
+    };
+  }
+
+  const rightLatestArticles = mappedLatest.filter((a) => a.id !== mappedFeatured?.id).slice(0, 2);
 
   res.json({
     settings: getSettingsMap(),
     stats: {
       total_articles: totalArticles,
-      recent_new_count: Math.min(totalArticles, 7),
+      recent_new_count: recent7dArticles > 0 ? recent7dArticles : latestBatchArticles,
       total_podcasts: totalPodcasts,
       total_topics: (db.prepare("SELECT COUNT(*) as c FROM topics WHERE status = 'published'").get() as { c: number }).c,
     },
-    featured_article: featuredRow ? mapArticleRow(featuredRow as Record<string, unknown>) : null,
-    latest_articles: latestRows.map(mapArticleRow),
+    today: {
+      date_iso: dateIso,
+      date_label: dateLabel,
+      updated_at: updatedAt,
+      updated_time_label: extractTimeHHmm(updatedAt),
+      today_articles_count: latestBatchArticles,
+      funnel: {
+        scanned: funnelScanned,
+        kept: funnelKept,
+        articles: latestBatchArticles,
+        inspirations: totalInspirations,
+      },
+      since_delta: sinceDelta,
+      highlights: {
+        latest_articles: rightLatestArticles,
+        top_daily_item: latestDaily?.items[0] || null,
+        daily_total: dailyTotalItems,
+        top_inspiration: inspirations[0] || null,
+        inspirations_total: totalInspirations,
+      },
+    },
+    featured_article: mappedFeatured,
+    latest_articles: mappedLatest,
     latest_daily: latestDaily,
     latest_weekly: latestWeekly,
     latest_podcast: latestPodcast,
     topics,
     studio_products: studioProducts,
-    inspirations,
+    inspirations: inspirations.slice(0, 3),
   });
+});
+
+// Record user's latest visit timestamp for "since last visit" delta
+publicRouter.post('/home/ack', optionalAuth, (req: AuthRequest, res) => {
+  const nowSql = formatSqlLocalDateTime();
+  if (req.user) {
+    db.prepare('UPDATE users SET last_seen_at = ? WHERE id = ?').run(nowSql, req.user.id);
+  }
+  res.json({ ok: true, seen_at: nowSql });
 });
 
 // Articles list + filters
@@ -341,7 +503,9 @@ publicRouter.get('/podcasts', (_req, res) => {
 // Inspirations (灵感库)
 publicRouter.get('/inspirations', optionalAuth, (req: AuthRequest, res) => {
   const isMember = Boolean(req.user && req.user.membership_tier !== 'free');
-  const rows = db.prepare('SELECT * FROM inspirations ORDER BY published_at DESC').all() as Record<string, unknown>[];
+  const rows = db
+    .prepare("SELECT * FROM inspirations WHERE status = 'published' ORDER BY published_at DESC")
+    .all() as Record<string, unknown>[];
   const items = rows.map((row) => {
     const r = normalizeRow<Record<string, unknown>>(row);
     const memberOnly = Boolean(r.is_member_only);
@@ -438,7 +602,9 @@ publicRouter.get('/search', (req, res) => {
 
   const inspirations = (
     db
-      .prepare('SELECT * FROM inspirations WHERE title LIKE ? OR before_text LIKE ? OR after_text LIKE ? LIMIT 6')
+      .prepare(
+        "SELECT * FROM inspirations WHERE status = 'published' AND (title LIKE ? OR before_text LIKE ? OR after_text LIKE ?) LIMIT 6"
+      )
       .all(like, like, like) as Record<string, unknown>[]
   ).map((row) => {
     const r = normalizeRow<Record<string, unknown>>(row);

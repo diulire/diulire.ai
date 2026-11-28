@@ -1,6 +1,10 @@
 import { Router } from 'express';
 import { db, mapArticleRow, normalizeRow, safeJsonParse } from '../db/schema.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { FEED_SOURCES } from '../pipeline/fetcher.js';
+import { getGeminiApiKey, getGeminiModel } from '../pipeline/gemini.js';
+import { isPipelineRunning, runIngestionPipeline } from '../pipeline/runner.js';
+import { isAutoPipelineEnabled } from '../pipeline/scheduler.js';
 
 export const adminRouter = Router();
 
@@ -473,8 +477,8 @@ adminRouter.post('/inspirations', (req, res) => {
   const b = req.body || {};
   const result = db
     .prepare(
-      `INSERT INTO inspirations (title, before_text, after_text, full_guide_md, source_name, source_url, tags, is_member_only)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO inspirations (title, before_text, after_text, full_guide_md, source_name, source_url, tags, is_member_only, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       String(b.title || ''),
@@ -484,7 +488,8 @@ adminRouter.post('/inspirations', (req, res) => {
       String(b.source_name || ''),
       String(b.source_url || ''),
       JSON.stringify(Array.isArray(b.tags) ? b.tags : []),
-      b.is_member_only ? 1 : 0
+      b.is_member_only ? 1 : 0,
+      String(b.status || 'published')
     );
   res.status(201).json({ id: Number(result.lastInsertRowid) });
 });
@@ -492,7 +497,7 @@ adminRouter.post('/inspirations', (req, res) => {
 adminRouter.put('/inspirations/:id', (req, res) => {
   const b = req.body || {};
   db.prepare(
-    `UPDATE inspirations SET title = ?, before_text = ?, after_text = ?, full_guide_md = ?, source_name = ?, source_url = ?, tags = ?, is_member_only = ? WHERE id = ?`
+    `UPDATE inspirations SET title = ?, before_text = ?, after_text = ?, full_guide_md = ?, source_name = ?, source_url = ?, tags = ?, is_member_only = ?, status = ? WHERE id = ?`
   ).run(
     String(b.title),
     String(b.before_text),
@@ -502,6 +507,7 @@ adminRouter.put('/inspirations/:id', (req, res) => {
     String(b.source_url || ''),
     JSON.stringify(Array.isArray(b.tags) ? b.tags : []),
     b.is_member_only ? 1 : 0,
+    String(b.status || 'published'),
     Number(req.params.id)
   );
   res.json({ ok: true });
@@ -567,7 +573,9 @@ adminRouter.delete('/studio/:id', (req, res) => {
 // ================= USERS, SUBSCRIPTIONS, INQUIRIES, SETTINGS =================
 adminRouter.get('/users', (_req, res) => {
   const rows = db
-    .prepare('SELECT id, email, name, role, membership_tier, membership_expires_at, ask_quota_used, created_at FROM users ORDER BY id DESC')
+    .prepare(
+      'SELECT id, email, name, avatar_url, CASE WHEN google_sub IS NOT NULL THEN \'google\' ELSE \'password\' END AS auth_provider, role, membership_tier, membership_expires_at, ask_quota_used, created_at FROM users ORDER BY id DESC'
+    )
     .all() as Record<string, unknown>[];
   res.json({ items: rows.map((r) => normalizeRow(r)) });
 });
@@ -633,4 +641,142 @@ adminRouter.put('/settings', (req, res) => {
     }
   }
   res.json({ ok: true });
+});
+
+// ================= AI CONTENT PIPELINE & DRAFT REVIEW =================
+adminRouter.get('/pipeline/status', (_req, res) => {
+  const draftArticles = (
+    db.prepare("SELECT COUNT(*) as c FROM articles WHERE status = 'draft'").get() as { c: number }
+  ).c;
+  const draftDaily = (
+    db.prepare("SELECT COUNT(*) as c FROM daily_briefs WHERE status = 'draft'").get() as { c: number }
+  ).c;
+  const draftInspirations = (
+    db.prepare("SELECT COUNT(*) as c FROM inspirations WHERE status = 'draft'").get() as { c: number }
+  ).c;
+
+  const recentRuns = (
+    db.prepare('SELECT * FROM pipeline_runs ORDER BY id DESC LIMIT 12').all() as Record<string, unknown>[]
+  ).map((r) => normalizeRow(r));
+
+  res.json({
+    gemini_configured: Boolean(getGeminiApiKey()),
+    gemini_model: getGeminiModel(),
+    auto_enabled: isAutoPipelineEnabled(),
+    is_running: isPipelineRunning(),
+    sources: FEED_SOURCES.map((s) => ({ name: s.name, type: s.type, url: s.url })),
+    pending_drafts: {
+      articles: draftArticles,
+      daily_briefs: draftDaily,
+      inspirations: draftInspirations,
+      total: draftArticles + draftDaily + draftInspirations,
+    },
+    latest_run: recentRuns[0] || null,
+    recent_runs: recentRuns,
+  });
+});
+
+adminRouter.post('/pipeline/run', async (req, res) => {
+  if (isPipelineRunning()) {
+    res.status(409).json({ error: '当前已有采集与生成任务正在运行，请稍候刷新状态' });
+    return;
+  }
+  const publishMode = req.body?.publish_mode === 'published' ? 'published' : 'draft';
+  const maxArticles = Math.max(1, Math.min(2, Number(req.body?.max_articles || 1)));
+  try {
+    const run = await runIngestionPipeline({
+      triggerType: 'manual',
+      publishMode,
+      maxArticles,
+    });
+    res.json({ run });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message || '流水线运行失败' });
+  }
+});
+
+adminRouter.get('/pipeline/drafts', (_req, res) => {
+  const articles = (
+    db.prepare("SELECT * FROM articles WHERE status = 'draft' ORDER BY updated_at DESC, id DESC").all() as Record<
+      string,
+      unknown
+    >[]
+  ).map(mapArticleRow);
+
+  const dailyBriefs = (
+    db.prepare("SELECT * FROM daily_briefs WHERE status = 'draft' ORDER BY brief_date DESC, id DESC").all() as Record<
+      string,
+      unknown
+    >[]
+  ).map((row) => {
+    const r = normalizeRow<Record<string, unknown>>(row);
+    return { ...r, items: safeJsonParse(r.items, []) };
+  });
+
+  const inspirations = (
+    db.prepare("SELECT * FROM inspirations WHERE status = 'draft' ORDER BY published_at DESC, id DESC").all() as Record<
+      string,
+      unknown
+    >[]
+  ).map((row) => {
+    const r = normalizeRow<Record<string, unknown>>(row);
+    return {
+      ...r,
+      tags: safeJsonParse<string[]>(r.tags, []),
+      is_member_only: Boolean(r.is_member_only),
+    };
+  });
+
+  const recentRawItems = (
+    db.prepare('SELECT * FROM raw_items ORDER BY id DESC LIMIT 40').all() as Record<string, unknown>[]
+  ).map((r) => normalizeRow(r));
+
+  res.json({
+    articles,
+    daily_briefs: dailyBriefs,
+    inspirations,
+    recent_raw_items: recentRawItems,
+  });
+});
+
+adminRouter.post('/pipeline/publish', (req, res) => {
+  const type = String(req.body?.type || '');
+  const id = Number(req.body?.id || 0);
+  const setFeatured = Boolean(req.body?.set_featured);
+
+  if (!id || !['article', 'daily', 'inspiration'].includes(type)) {
+    res.status(400).json({ error: '无效的发布目标参数' });
+    return;
+  }
+
+  const d = new Date();
+  const nowSql = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+
+  if (type === 'article') {
+    if (setFeatured) {
+      db.prepare('UPDATE articles SET is_featured = 0').run();
+      db.prepare("UPDATE articles SET status = 'published', is_featured = 1, published_at = ?, updated_at = ? WHERE id = ?").run(
+        nowSql,
+        nowSql,
+        id
+      );
+    } else {
+      db.prepare("UPDATE articles SET status = 'published', published_at = ?, updated_at = ? WHERE id = ?").run(
+        nowSql,
+        nowSql,
+        id
+      );
+    }
+    res.json({ ok: true, message: setFeatured ? '已发布解读并设为今日封面故事' : '已发布解读' });
+    return;
+  }
+
+  if (type === 'daily') {
+    db.prepare("UPDATE daily_briefs SET status = 'published', updated_at = ? WHERE id = ?").run(nowSql, id);
+    res.json({ ok: true, message: '已发布该期每日日报' });
+    return;
+  }
+
+  db.prepare("UPDATE inspirations SET status = 'published', published_at = ? WHERE id = ?").run(nowSql, id);
+  res.json({ ok: true, message: '已发布灵感库卡片' });
 });

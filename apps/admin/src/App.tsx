@@ -10,6 +10,7 @@ import {
   Menu,
   Newspaper,
   Settings,
+  Sparkles,
   X,
 } from 'lucide-react';
 import type { UserProfile } from '@diulire/shared';
@@ -21,6 +22,7 @@ import { DailyPage } from './pages/DailyPage';
 import { WeeklyTopicsPage } from './pages/WeeklyTopicsPage';
 import { MediaStudioPage } from './pages/MediaStudioPage';
 import { OperationsPage } from './pages/OperationsPage';
+import { PipelinePage } from './pages/PipelinePage';
 
 export function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -83,6 +85,9 @@ export function App() {
             </NavLink>
 
             <div className="adm-nav-sec">内容生产</div>
+            <NavLink to="/pipeline" className={({ isActive }) => `adm-nav-item ${isActive ? 'active' : ''}`}>
+              <Sparkles size={16} /> 自动采集与审稿
+            </NavLink>
             <NavLink to="/articles" className={({ isActive }) => `adm-nav-item ${isActive ? 'active' : ''}`}>
               <BookOpen size={16} /> AI 解读管理
             </NavLink>
@@ -138,6 +143,7 @@ export function App() {
           <main className="adm-content">
             <Routes>
               <Route path="/" element={<DashboardPage />} />
+              <Route path="/pipeline" element={<PipelinePage onToast={showToast} />} />
               <Route path="/articles" element={<ArticlesPage onToast={showToast} />} />
               <Route path="/daily" element={<DailyPage onToast={showToast} />} />
               <Route path="/weekly" element={<WeeklyTopicsPage onToast={showToast} />} />

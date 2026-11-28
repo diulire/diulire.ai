@@ -173,6 +173,7 @@ export function MediaStudioPage({ onToast }: { onToast: (m: string) => void }) {
                 <tr>
                   <th>标题</th>
                   <th>对比摘要</th>
+                  <th>状态</th>
                   <th>权限</th>
                   <th style={{ textAlign: 'right' }}>操作</th>
                 </tr>
@@ -182,8 +183,30 @@ export function MediaStudioPage({ onToast }: { onToast: (m: string) => void }) {
                   <tr key={i.id}>
                     <td style={{ fontWeight: 600, maxWidth: 280 }}>{i.title}</td>
                     <td style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>{i.after_text}</td>
+                    <td>
+                      <span className={`adm-badge ${i.status === 'draft' ? 'gold' : 'ok'}`}>
+                        {i.status === 'draft' ? '草稿' : '已发布'}
+                      </span>
+                    </td>
                     <td><span className={`adm-badge ${i.is_member_only ? 'gold' : 'ok'}`}>{i.is_member_only ? '会员拆解' : '公开样例'}</span></td>
-                    <td style={{ textAlign: 'right' }}>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      {i.status === 'draft' && (
+                        <button
+                          type="button"
+                          className="adm-btn rose sm"
+                          style={{ marginRight: 6 }}
+                          onClick={async () => {
+                            await adminFetch('/admin/pipeline/publish', {
+                              method: 'POST',
+                              body: JSON.stringify({ type: 'inspiration', id: i.id }),
+                            });
+                            onToast('灵感卡片已发布');
+                            load();
+                          }}
+                        >
+                          发布
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="adm-btn danger sm"

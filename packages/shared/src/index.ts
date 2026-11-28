@@ -127,6 +127,7 @@ export interface InspirationItem {
   source_url: string;
   tags: string[];
   is_member_only: boolean;
+  status?: PublishStatus;
   published_at: string;
   locked?: boolean;
 }
@@ -147,12 +148,19 @@ export interface UserProfile {
   id: number;
   email: string;
   name: string;
+  avatar_url?: string | null;
+  auth_provider?: 'password' | 'google';
   role: UserRole;
   membership_tier: MembershipTier;
   membership_expires_at: string | null;
   ask_quota_used: number;
   ask_quota_limit: number;
   created_at: string;
+}
+
+export interface AuthProviderConfig {
+  google_client_id: string | null;
+  google_enabled: boolean;
 }
 
 export interface BookmarkEntry {
@@ -245,4 +253,84 @@ export interface AdminDashboardStats {
   category_breakdown: Array<{ category: string; count: number }>;
   recent_articles: Article[];
   recent_inquiries: InquiryRecord[];
+}
+
+export interface PipelineRun {
+  id: number;
+  trigger_type: 'manual' | 'scheduled';
+  status: 'running' | 'succeeded' | 'failed';
+  model_name: string;
+  publish_mode: 'draft' | 'published';
+  raw_scanned: number;
+  raw_kept: number;
+  articles_created: number;
+  inspirations_created: number;
+  daily_items_count: number;
+  error_message: string;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface RawFeedItem {
+  id: number;
+  run_id: number | null;
+  source_name: string;
+  source_type: string;
+  title: string;
+  url: string;
+  summary: string;
+  published_at: string;
+  fetched_at: string;
+  score: number;
+  decision: 'scanned' | 'kept' | 'dropped';
+  brief_date: string;
+}
+
+export interface PipelineStatusResponse {
+  gemini_configured: boolean;
+  gemini_model: string;
+  auto_enabled: boolean;
+  is_running: boolean;
+  sources: Array<{ name: string; type: string; url: string }>;
+  pending_drafts: {
+    articles: number;
+    daily_briefs: number;
+    inspirations: number;
+    total: number;
+  };
+  latest_run: PipelineRun | null;
+  recent_runs: PipelineRun[];
+}
+
+export interface PipelineDraftsResponse {
+  articles: Article[];
+  daily_briefs: DailyBrief[];
+  inspirations: InspirationItem[];
+  recent_raw_items: RawFeedItem[];
+}
+
+export interface HomeTodaySummary {
+  date_iso: string;
+  date_label: string;
+  updated_at: string;
+  updated_time_label: string;
+  today_articles_count: number;
+  funnel: {
+    scanned: number;
+    kept: number;
+    articles: number;
+    inspirations: number;
+  };
+  since_delta: {
+    articles: number;
+    inspirations: number;
+    daily_items: number;
+  } | null;
+  highlights: {
+    latest_articles: Article[];
+    top_daily_item: DailyBriefItem | null;
+    daily_total: number;
+    top_inspiration: InspirationItem | null;
+    inspirations_total: number;
+  };
 }

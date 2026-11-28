@@ -1,8 +1,10 @@
+import './env.js';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { attachApiRoutes, createApiApp } from './app.js';
+import { startPipelineScheduler } from './pipeline/scheduler.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -38,6 +40,7 @@ function createSpaApp(distDir: string, label: string): express.Express {
 }
 
 const apiApp = createApiApp();
+startPipelineScheduler();
 const webApp = createSpaApp(webDist, 'Diulire.AI Web');
 const adminApp = createSpaApp(adminDist, 'Diulire.AI Admin');
 

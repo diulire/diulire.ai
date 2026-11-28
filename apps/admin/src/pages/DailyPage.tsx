@@ -125,11 +125,30 @@ export function DailyPage({ onToast }: { onToast: (m: string) => void }) {
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
                 <span className="adm-badge rose">{b.brief_date}</span>
                 <span className="adm-badge ok">{b.items.length} 条目</span>
+                <span className={`adm-badge ${b.status === 'published' ? 'ok' : 'gold'}`}>
+                  {b.status === 'published' ? '已发布' : '草稿'}
+                </span>
               </div>
               <div style={{ fontWeight: 700, fontSize: 15.5 }}>{b.headline}</div>
               <div style={{ fontSize: 12.5, color: 'var(--ink-3)', marginTop: 3 }}>{b.intro}</div>
             </div>
             <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+              {b.status !== 'published' && (
+                <button
+                  type="button"
+                  className="adm-btn rose sm"
+                  onClick={async () => {
+                    await adminFetch('/admin/pipeline/publish', {
+                      method: 'POST',
+                      body: JSON.stringify({ type: 'daily', id: b.id }),
+                    });
+                    onToast('日报已发布');
+                    load();
+                  }}
+                >
+                  发布
+                </button>
+              )}
               <button type="button" className="adm-btn sec sm" onClick={() => openEdit(b)}>
                 <Edit3 size={13} /> 编辑条目
               </button>

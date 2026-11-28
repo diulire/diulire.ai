@@ -51,6 +51,7 @@ export function ShellLayout({ children }: { children: React.ReactNode }) {
     user,
     logout,
     settings,
+    todayBadgeCount,
     theme,
     setTheme,
     openAuthModal,
@@ -69,6 +70,11 @@ export function ShellLayout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const [folded, setFolded] = useState(() => localStorage.getItem('diulire-side-fold') === '1');
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
+
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [user?.avatar_url]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -168,7 +174,7 @@ export function ShellLayout({ children }: { children: React.ReactNode }) {
           <NavLink to="/" end className={({ isActive }) => `dl-nav-item ${isActive ? 'active' : ''}`} title="今天">
             <Home size={16} />
             <span className="dl-nav-label">今天</span>
-            <span className="dl-pill-rose">+7</span>
+            {todayBadgeCount > 0 && <span className="dl-pill-rose">+{todayBadgeCount}</span>}
           </NavLink>
 
           <NavLink to="/membership" className={({ isActive }) => `dl-nav-item ${isActive ? 'active' : ''}`} title="会员计划">
@@ -247,7 +253,19 @@ export function ShellLayout({ children }: { children: React.ReactNode }) {
           {user ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <Link to="/shelf" className="dl-user-btn" style={{ flex: 1, minWidth: 0 }}>
-                <span className="dl-avatar">{user.name.slice(0, 1).toUpperCase()}</span>
+                <span className="dl-avatar">
+                  {user.avatar_url && !avatarLoadError ? (
+                    <img
+                      src={user.avatar_url}
+                      alt={user.name}
+                      referrerPolicy="no-referrer"
+                      className="dl-avatar-img"
+                      onError={() => setAvatarLoadError(true)}
+                    />
+                  ) : (
+                    user.name.slice(0, 1).toUpperCase()
+                  )}
+                </span>
                 <div className="dl-side-foot-extra" style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {user.name}

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
-import type { PodcastEpisode, SiteSettings, UserProfile } from '@diulire/shared';
+import type { AuthProviderConfig, PodcastEpisode, SiteSettings, UserProfile } from '@diulire/shared';
 import { apiFetch, getStoredToken, setStoredToken } from '../lib/api';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -7,13 +7,17 @@ export type ThemeMode = 'system' | 'light' | 'dark';
 interface AppContextValue {
   user: UserProfile | null;
   authLoading: boolean;
+  authConfig: AuthProviderConfig;
   setUser: (u: UserProfile | null) => void;
   login: (email: string, password: string) => Promise<void>;
+  loginWithGoogle: (credential: string) => Promise<void>;
   register: (email: string, password: string, name: string) => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
 
   settings: Partial<SiteSettings>;
+  todayBadgeCount: number;
+  setTodayBadgeCount: (count: number) => void;
   theme: ThemeMode;
   setTheme: (mode: ThemeMode) => void;
 
@@ -46,7 +50,12 @@ const AppContext = createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [authConfig, setAuthConfig] = useState<AuthProviderConfig>(() => {
+    const envId = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+    return { google_client_id: envId || null, google_enabled: Boolean(envId) };
+  });
   const [settings, setSettings] = useState<Partial<SiteSettings>>({});
+  const [todayBadgeCount, setTodayBadgeCount] = useState<number>(0);
   const [theme, setThemeState] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem('diulire-theme');
     return saved === 'light' || saved === 'dark' ? saved : 'system';
@@ -135,6 +144,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     apiFetch<{ settings: SiteSettings }>('/settings')
       .then((d) => setSettings(d.settings))
       .catch(() => {});
+    apiFetch<AuthProviderConfig>('/auth/config')
+      .then((cfg) => {
+        const envId = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+        const clientId = cfg.google_client_id || envId || null;
+        setAuthConfig({ google_client_id: clientId, google_enabled: Boolean(clientId) });
+      })
+      .catch(() => {});
   }, [refreshUser]);
 
   // Podcast progress timer
@@ -177,6 +193,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     toast(`欢迎回来，${data.user.name}`);
   };
 
+  const loginWithGoogle = async (credential: string) => {
+    const data = await apiFetch<{ token: string; user: UserProfile; is_new_user?: boolean }>('/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({ credential }),
+    });
+    setStoredToken(data.token);
+    setUser(data.user);
+    setAuthModalOpen(false);
+    toast(data.is_new_user ? `欢迎加入 Diulire.AI，${data.user.name}` : `已通过 Google 登录，欢迎回来 ${data.user.name}`);
+  };
+
   const register = async (email: string, password: string, name: string) => {
     const data = await apiFetch<{ token: string; user: UserProfile }>('/auth/register', {
       method: 'POST',
@@ -189,6 +216,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = () => {
+    window.google?.accounts?.id?.disableAutoSelect?.();
     setStoredToken(null);
     setUser(null);
     toast('已退出登录');
@@ -199,12 +227,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         authLoading,
+        authConfig,
         setUser,
         login,
+        loginWithGoogle,
         register,
         logout,
         refreshUser,
         settings,
+        todayBadgeCount,
+        setTodayBadgeCount,
         theme,
         setTheme,
         authModalOpen,

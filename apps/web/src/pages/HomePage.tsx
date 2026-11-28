@@ -1,14 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   BookMarked,
-  BookOpen,
   Building2,
   CalendarDays,
-  CheckCircle2,
+  ChevronRight,
   Headphones,
-  Layers,
   MessageSquareText,
   Newspaper,
   Play,
@@ -18,6 +16,7 @@ import {
 import type {
   Article,
   DailyBrief,
+  HomeTodaySummary,
   InspirationItem,
   PodcastEpisode,
   SiteSettings,
@@ -28,6 +27,8 @@ import type {
 import { apiFetch, formatShortDate, resolveAssetUrl } from '../lib/api';
 import { useApp } from '../context/AppContext';
 
+const LAST_VISIT_KEY = 'diulire-last-home-visit';
+
 interface HomeData {
   settings: Partial<SiteSettings>;
   stats: {
@@ -36,6 +37,7 @@ interface HomeData {
     total_podcasts: number;
     total_topics: number;
   };
+  today: HomeTodaySummary;
   featured_article: Article | null;
   latest_articles: Article[];
   latest_daily: DailyBrief | null;
@@ -46,23 +48,83 @@ interface HomeData {
   inspirations: InspirationItem[];
 }
 
+function formatSinceDeltaText(delta: HomeTodaySummary['since_delta'], totalArticles: number): string {
+  if (!delta) {
+    return `全站 ${totalArticles} 篇深度解读在线`;
+  }
+  const parts: string[] = [];
+  if (delta.articles > 0) parts.push(`${delta.articles} 篇解读`);
+  if (delta.inspirations > 0) parts.push(`${delta.inspirations} 件灵感`);
+  if (delta.daily_items > 0) parts.push(`${delta.daily_items} 条日报`);
+  if (parts.length === 0) {
+    return '已是最新，暂无漏看';
+  }
+  return `比你上次来，多了 ${parts.join('、')}`;
+}
+
 export function HomePage() {
-  const { playPodcast, setSubscribeModalOpen } = useApp();
+  const { user, playPodcast, setSubscribeModalOpen, setTodayBadgeCount } = useApp();
   const navigate = useNavigate();
   const [data, setData] = useState<HomeData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [askInput, setAskInput] = useState('');
+  const lastFetchedAtRef = useRef<number>(0);
 
-  const loadHome = () => {
-    setError(null);
-    apiFetch<HomeData>('/home')
-      .then(setData)
-      .catch((err: Error) => setError(err.message || '加载失败'));
-  };
+  const loadHome = useCallback(
+    (silent = false) => {
+      if (!silent) setError(null);
+      let sinceParam = '';
+      try {
+        const stored = localStorage.getItem(LAST_VISIT_KEY);
+        if (stored) sinceParam = `?since=${encodeURIComponent(stored)}`;
+      } catch {
+        // ignore storage errors
+      }
+
+      apiFetch<HomeData>(`/home${sinceParam}`)
+        .then((res) => {
+          setData(res);
+          lastFetchedAtRef.current = Date.now();
+          setTodayBadgeCount(res.stats.recent_new_count || res.today?.today_articles_count || 0);
+        })
+        .catch((err: Error) => {
+          if (!silent) setError(err.message || '加载失败');
+        });
+    },
+    [setTodayBadgeCount]
+  );
 
   useEffect(() => {
-    loadHome();
-  }, []);
+    loadHome(false);
+  }, [loadHome]);
+
+  // 页面停留 6 秒后更新上次访问时间，避免刷新瞬间丢失「比你上次来多了...」提示
+  useEffect(() => {
+    if (!data) return;
+    const timer = window.setTimeout(() => {
+      const nowIso = new Date().toISOString();
+      try {
+        localStorage.setItem(LAST_VISIT_KEY, nowIso);
+      } catch {
+        // ignore
+      }
+      if (user) {
+        apiFetch('/home/ack', { method: 'POST' }).catch(() => {});
+      }
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [data, user]);
+
+  // 切回标签页时超过 60 秒自动静默拉取最新内容
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastFetchedAtRef.current > 60_000) {
+        loadHome(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [loadHome]);
 
   const handleQuickAsk = (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,7 +138,7 @@ export function HomePage() {
         <div className="dl-card" style={{ padding: 28, textAlign: 'center' }}>
           <h3 style={{ margin: '0 0 8px' }}>暂时无法连接 Diulire.AI 后端服务</h3>
           <p style={{ margin: '0 0 16px', color: 'var(--ink-2)', fontSize: 14 }}>{error}</p>
-          <button type="button" className="dl-btn rose sm" onClick={loadHome}>
+          <button type="button" className="dl-btn rose sm" onClick={() => loadHome(false)}>
             重新加载
           </button>
         </div>
@@ -92,41 +154,195 @@ export function HomePage() {
     );
   }
 
-  const { featured_article, latest_articles, latest_daily, latest_weekly, latest_podcast, topics, studio_products, stats } =
-    data;
+  const {
+    today,
+    featured_article,
+    latest_articles,
+    latest_daily,
+    latest_weekly,
+    latest_podcast,
+    topics,
+    studio_products,
+    stats,
+  } = data;
 
   const restArticles = latest_articles.filter((a) => a.id !== featured_article?.id).slice(0, 6);
+  const rightArticles = today?.highlights?.latest_articles || restArticles.slice(0, 2);
+  const topDailyItem = today?.highlights?.top_daily_item || latest_daily?.items?.[0] || null;
+  const topInspiration = today?.highlights?.top_inspiration || data.inspirations?.[0] || null;
 
   return (
     <div className="dl-wrap" style={{ paddingBottom: 32 }}>
-      {/* TODAY HEADER */}
-      <section className="dl-page-head">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-          <div>
-            <div className="dl-kick">
-              <span>Diulire 的今天 · 每天早上更新</span>
+      {/* TODAY REAL-TIME BENTO HERO */}
+      <section style={{ paddingTop: 22 }}>
+        <article className="dl-today-bento" aria-label="Diulire.AI 今日看板">
+          {/* Top Status Row */}
+          <header className="dl-bento-top">
+            <div className="dl-bento-date">
+              <strong>{data.settings.site_name || 'Diulire.AI'} 今日</strong>
+              <span aria-hidden="true">·</span>
+              <span>{today?.date_label || '今日更新'}</span>
             </div>
-            <h1 className="dl-h1" style={{ fontSize: 'clamp(28px, 3.8vw, 42px)' }}>
-              {data.settings.tagline || '每天替你读完全球 AI，再陪你把它用起来。'}
-            </h1>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 13.5, color: 'var(--ink-2)' }}>
-            <span>
-              <strong style={{ color: 'var(--rose)', fontSize: 18 }}>{stats.recent_new_count}</strong> 近期新解读
-            </span>
-            <span style={{ color: 'var(--line-2)' }}>·</span>
-            <span>
-              <strong style={{ color: 'var(--ink)', fontSize: 18 }}>{stats.total_articles}</strong> 篇解读在线
-            </span>
-            <span style={{ color: 'var(--line-2)' }}>·</span>
-            <span>
-              <strong style={{ color: 'var(--ink)', fontSize: 18 }}>{stats.total_podcasts}</strong> 期双人播客
-            </span>
-          </div>
-        </div>
 
-        {/* QUICK PILLS */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 22 }}>
+            <div className="dl-bento-live">
+              <span className="dl-live-dot" aria-hidden="true" />
+              <span>{today?.updated_time_label || '08:00'} 已更新</span>
+            </div>
+
+            <div className="dl-bento-delta">
+              {formatSinceDeltaText(today?.since_delta ?? null, stats.total_articles)}
+            </div>
+          </header>
+
+          {/* Main 2-Column Content */}
+          <div className="dl-bento-body">
+            {/* Left: Cover Story */}
+            <div className="dl-bento-left">
+              <div className="dl-bento-count-row">
+                <span className="dl-bento-big-num">{today?.today_articles_count || 1}</span>
+                <span className="dl-bento-count-label">篇解读 · 今天讲透</span>
+              </div>
+
+              {featured_article ? (
+                <>
+                  <div className="dl-bento-meta">
+                    <span className="dl-bento-meta-dot" aria-hidden="true" />
+                    <span>封面故事</span>
+                    <span>·</span>
+                    <span>{featured_article.category}</span>
+                    <span>·</span>
+                    <span>约 {featured_article.read_minutes} 分钟</span>
+                  </div>
+
+                  <h1 className="dl-bento-title">
+                    <Link to={`/article/${featured_article.slug}`}>{featured_article.title}</Link>
+                  </h1>
+
+                  {featured_article.subtitle && <p className="dl-bento-subtitle">{featured_article.subtitle}</p>}
+
+                  <p className="dl-bento-summary">{featured_article.summary}</p>
+
+                  <div className="dl-bento-actions">
+                    <Link to={`/article/${featured_article.slug}`} className="dl-bento-primary-btn">
+                      开始读
+                    </Link>
+                    {latest_podcast && (
+                      <button
+                        type="button"
+                        className="dl-bento-ghost-btn"
+                        onClick={() => playPodcast(latest_podcast)}
+                      >
+                        <span>听播客</span>
+                        <ChevronRight size={15} />
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <p className="dl-bento-subtitle">今日解读正在编辑中，稍后回来即可阅读最新封面故事。</p>
+              )}
+            </div>
+
+            {/* Right: 3 Structured Quick-Preview Sections */}
+            <div className="dl-bento-right">
+              {/* Block 1: 读懂 · 最新讲透的 */}
+              <div className="dl-bento-panel">
+                <div className="dl-bento-panel-head">
+                  <span>读懂 · 最新讲透的</span>
+                  <Link to="/jiedu">解读 {today?.today_articles_count || rightArticles.length} 篇</Link>
+                </div>
+                <div className="dl-bento-mini-list">
+                  {rightArticles.slice(0, 2).map((art) => (
+                    <Link key={art.id} to={`/article/${art.slug}`} className="dl-bento-mini-item">
+                      <div className="dl-bento-mini-text">
+                        <div className="dl-bento-mini-title">{art.title}</div>
+                        <div className="dl-bento-mini-sub">{art.category}</div>
+                      </div>
+                      <img
+                        src={resolveAssetUrl(art.cover_image || '/images/weekly-cover.jpg')}
+                        alt=""
+                        className="dl-bento-thumb"
+                      />
+                    </Link>
+                  ))}
+                </div>
+              </div>
+
+              {/* Block 2: 知道 · 今天最大的事 */}
+              <div className="dl-bento-panel">
+                <div className="dl-bento-panel-head">
+                  <span>知道 · 今天最大的事</span>
+                  <Link to="/daily">日报 {today?.highlights?.daily_total || latest_daily?.items.length || 0} 条</Link>
+                </div>
+                {topDailyItem ? (
+                  <Link
+                    to={topDailyItem.article_slug ? `/article/${topDailyItem.article_slug}` : '/daily'}
+                    className="dl-bento-daily-link"
+                  >
+                    <div className="dl-bento-mini-title">{topDailyItem.title}</div>
+                    <div className="dl-bento-mini-sub">
+                      {topDailyItem.category} · {topDailyItem.key_metrics || topDailyItem.source_name}
+                    </div>
+                  </Link>
+                ) : (
+                  <div className="dl-bento-mini-sub">今日日报待发布</div>
+                )}
+              </div>
+
+              {/* Block 3: 动手 · 原来还可以这样 */}
+              <div className="dl-bento-panel">
+                <div className="dl-bento-panel-head">
+                  <span>动手 · 原来还可以这样</span>
+                  <Link to="/inspirations">灵感 {today?.highlights?.inspirations_total || data.inspirations.length} 件</Link>
+                </div>
+                {topInspiration ? (
+                  <Link to="/inspirations" className="dl-bento-mini-item">
+                    <div className="dl-bento-mini-text">
+                      <div className="dl-bento-mini-title">{topInspiration.title}</div>
+                      <div className="dl-bento-mini-sub">今天就能试 · {topInspiration.source_name || '灵感库'}</div>
+                    </div>
+                    <img src={resolveAssetUrl('/images/topic-agents.jpg')} alt="" className="dl-bento-thumb" />
+                  </Link>
+                ) : (
+                  <div className="dl-bento-mini-sub">前往灵感库查看更多实操玩法</div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom Funnel + Podcast Pill */}
+          <footer className="dl-bento-foot">
+            <div className="dl-bento-funnel" aria-label="今日内容筛选漏斗">
+              <span>
+                <strong>{today?.funnel.scanned ?? stats.total_articles}</strong> 条读完
+              </span>
+              <span className="dl-funnel-arrow" aria-hidden="true">→</span>
+              <span>
+                <strong>{today?.funnel.kept ?? (latest_daily?.items.length || 0)}</strong> 条留下
+              </span>
+              <span className="dl-funnel-arrow" aria-hidden="true">→</span>
+              <span>
+                <strong>{today?.funnel.articles ?? 1}</strong> 篇解读
+              </span>
+              <span className="dl-funnel-arrow" aria-hidden="true">→</span>
+              <span>
+                <strong>{today?.funnel.inspirations ?? data.inspirations.length}</strong> 件灵感
+              </span>
+            </div>
+
+            {latest_podcast && (
+              <button type="button" className="dl-bento-podcast-pill" onClick={() => playPodcast(latest_podcast)}>
+                <span className="dl-bento-play-icon" aria-hidden="true">
+                  <Play size={11} fill="currentColor" />
+                </span>
+                <span>今天的播客 · {latest_podcast.duration}</span>
+              </button>
+            )}
+          </footer>
+        </article>
+
+        {/* QUICK ENTRY PILLS */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 16 }}>
           <Link to="/daily" className="dl-btn sec sm">
             <Newspaper size={14} /> 我的日报 · 今天读什么
           </Link>
@@ -145,51 +361,53 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* FEATURED ARTICLE (今天只读一篇，就读这篇) */}
-      {featured_article && (
-        <section style={{ marginTop: 18 }}>
-          <div className="dl-featured-card">
+      {/* 01 LATEST ARTICLES (最新讲透的) */}
+      <section className="dl-section">
+        <div className="dl-section-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <span className="dl-sec-index" aria-hidden="true">01</span>
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-                <span className="dl-tag rose">今天只读一篇，就读这篇</span>
-                <span className="dl-tag">{featured_article.category}</span>
-                {featured_article.is_verified && (
-                  <span className="dl-tag ok">
-                    <CheckCircle2 size={12} /> 已核对来源
-                  </span>
-                )}
-                <span style={{ fontSize: 12.5, color: 'var(--ink-3)' }}>约 {featured_article.read_minutes} 分钟</span>
-              </div>
-
-              <Link to={`/article/${featured_article.slug}`}>
-                <h2 style={{ margin: '0 0 12px', fontSize: 'clamp(22px, 2.5vw, 30px)', lineHeight: 1.24, letterSpacing: '-0.02em' }}>
-                  {featured_article.title}
-                </h2>
-              </Link>
-              <p style={{ margin: '0 0 22px', color: 'var(--ink-2)', fontSize: 15, lineHeight: 1.72 }}>
-                {featured_article.summary}
-              </p>
-
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <Link to={`/article/${featured_article.slug}`} className="dl-btn">
-                  <BookOpen size={15} /> 开始读全文
-                </Link>
-                {latest_podcast && (
-                  <button type="button" className="dl-btn sec" onClick={() => playPodcast(latest_podcast)}>
-                    <Headphones size={15} /> 听播客 · {latest_podcast.duration}
-                  </button>
-                )}
-              </div>
+              <div className="dl-kick">读懂 · AI 解读 · 一篇约 10 分钟，都能听</div>
+              <h2 className="dl-h2">最新讲透的</h2>
             </div>
-
-            <Link to={`/article/${featured_article.slug}`} className="dl-featured-cover">
-              <img src={resolveAssetUrl(featured_article.cover_image || '/images/hero-editorial.jpg')} alt={featured_article.title} />
-            </Link>
           </div>
-        </section>
-      )}
+          <Link to="/jiedu" className="dl-more">
+            全部解读 <ArrowRight size={15} />
+          </Link>
+        </div>
 
-      {/* TODAY'S 5 THINGS (我的日报) + LATEST PODCAST STRIP */}
+        <div className="dl-grid-2">
+          {restArticles.map((article) => (
+            <Link
+              key={article.id}
+              to={`/article/${article.slug}`}
+              className="dl-card interactive"
+              style={{ padding: 20, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}
+            >
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                  <span className="dl-tag">{article.category}</span>
+                  <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>{formatShortDate(article.published_at)}</span>
+                  <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>· {article.read_minutes} 分钟</span>
+                  {article.has_podcast && (
+                    <span className="dl-tag rose" style={{ marginLeft: 'auto' }}>
+                      <Headphones size={11} /> {article.podcast_duration}
+                    </span>
+                  )}
+                </div>
+                <h3 style={{ margin: '0 0 8px', fontSize: 16.5, lineHeight: 1.42, fontWeight: 700 }}>{article.title}</h3>
+                <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-2)', lineHeight: 1.6 }}>{article.summary}</p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, color: 'var(--ink-3)' }}>
+                <span>来源：{article.source_name}</span>
+                <span>阅读全文 →</span>
+              </div>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      {/* TODAY'S DAILY BRIEF + PODCAST & WEEKLY */}
       <section className="dl-section">
         <div className="dl-grid-2" style={{ alignItems: 'stretch' }}>
           {/* Daily Brief Card */}
@@ -300,49 +518,6 @@ export function HomePage() {
               </div>
             )}
           </div>
-        </div>
-      </section>
-
-      {/* LATEST ARTICLES (最新解读) */}
-      <section className="dl-section">
-        <div className="dl-section-head">
-          <div>
-            <div className="dl-kick">读懂 · AI 解读 · 一篇约 10 分钟</div>
-            <h2 className="dl-h2">最新解读</h2>
-          </div>
-          <Link to="/jiedu" className="dl-more">
-            查看全部解读 <ArrowRight size={15} />
-          </Link>
-        </div>
-
-        <div className="dl-grid-2">
-          {restArticles.map((article) => (
-            <Link
-              key={article.id}
-              to={`/article/${article.slug}`}
-              className="dl-card interactive"
-              style={{ padding: 20, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}
-            >
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-                  <span className="dl-tag">{article.category}</span>
-                  <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>{formatShortDate(article.published_at)}</span>
-                  <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>· {article.read_minutes} 分钟</span>
-                  {article.has_podcast && (
-                    <span className="dl-tag rose" style={{ marginLeft: 'auto' }}>
-                      <Headphones size={11} /> {article.podcast_duration}
-                    </span>
-                  )}
-                </div>
-                <h3 style={{ margin: '0 0 8px', fontSize: 16.5, lineHeight: 1.42, fontWeight: 700 }}>{article.title}</h3>
-                <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-2)', lineHeight: 1.6 }}>{article.summary}</p>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, color: 'var(--ink-3)' }}>
-                <span>来源：{article.source_name}</span>
-                <span>阅读全文 →</span>
-              </div>
-            </Link>
-          ))}
         </div>
       </section>
 

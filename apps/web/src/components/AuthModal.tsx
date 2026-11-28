@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 export function AuthModal() {
-  const { authModalOpen, authModalTab, closeAuthModal, login, register } = useApp();
+  const { authModalOpen, authModalTab, authConfig, closeAuthModal, login, loginWithGoogle, register } = useApp();
   const [tab, setTab] = useState<'login' | 'register'>(authModalTab);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -28,6 +29,18 @@ export function AuthModal() {
       } else {
         await register(email, password, name);
       }
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleCredential = async (credential: string) => {
+    setError('');
+    setSubmitting(true);
+    try {
+      await loginWithGoogle(credential);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -86,13 +99,29 @@ export function AuthModal() {
           </div>
         </div>
 
+        <GoogleSignInButton
+          clientId={authConfig.google_client_id}
+          mode={tab}
+          disabled={submitting}
+          onCredential={handleGoogleCredential}
+          onError={(msg) => setError(msg)}
+        />
+
+        <div className="dl-auth-divider" aria-hidden="true">
+          <span>{tab === 'login' ? '或使用邮箱登录' : '或使用邮箱注册'}</span>
+        </div>
+
         <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 12 }}>
           {tab === 'register' && (
-            <label className="dl-field">
+            <label className="dl-field" htmlFor="auth-name">
               昵称
               <input
+                id="auth-name"
+                name="name"
                 className="dl-input"
                 type="text"
+                autoComplete="name"
+                enterKeyHint="next"
                 placeholder="怎么称呼你"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -100,22 +129,31 @@ export function AuthModal() {
               />
             </label>
           )}
-          <label className="dl-field">
+          <label className="dl-field" htmlFor="auth-email">
             邮箱
             <input
+              id="auth-email"
+              name="email"
               className="dl-input"
               type="email"
+              autoComplete="username"
+              spellCheck={false}
+              enterKeyHint="next"
               placeholder="name@example.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
             />
           </label>
-          <label className="dl-field">
+          <label className="dl-field" htmlFor="auth-password">
             密码
             <input
+              id="auth-password"
+              name="password"
               className="dl-input"
               type="password"
+              autoComplete={tab === 'login' ? 'current-password' : 'new-password'}
+              enterKeyHint="done"
               placeholder="至少 6 位密码"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -123,7 +161,11 @@ export function AuthModal() {
             />
           </label>
 
-          {error && <div style={{ color: 'var(--rose)', fontSize: 13 }}>{error}</div>}
+          {error && (
+            <div role="alert" style={{ color: 'var(--rose)', fontSize: 13 }}>
+              {error}
+            </div>
+          )}
 
           <button type="submit" className="dl-btn rose" disabled={submitting} style={{ width: '100%', marginTop: 4 }}>
             {submitting ? '提交中...' : tab === 'login' ? '登录' : '创建免费账号'}

@@ -25,6 +25,8 @@ export function initSchema(): void {
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
       name TEXT NOT NULL,
+      google_sub TEXT,
+      avatar_url TEXT,
       role TEXT NOT NULL DEFAULT 'user',
       membership_tier TEXT NOT NULL DEFAULT 'free',
       membership_expires_at TEXT,
@@ -121,6 +123,7 @@ export function initSchema(): void {
       source_url TEXT NOT NULL DEFAULT '',
       tags TEXT NOT NULL DEFAULT '[]',
       is_member_only INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'published',
       published_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -201,7 +204,64 @@ export function initSchema(): void {
       value TEXT NOT NULL,
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS pipeline_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      trigger_type TEXT NOT NULL DEFAULT 'manual',
+      status TEXT NOT NULL DEFAULT 'running',
+      model_name TEXT NOT NULL DEFAULT '',
+      publish_mode TEXT NOT NULL DEFAULT 'draft',
+      raw_scanned INTEGER NOT NULL DEFAULT 0,
+      raw_kept INTEGER NOT NULL DEFAULT 0,
+      articles_created INTEGER NOT NULL DEFAULT 0,
+      inspirations_created INTEGER NOT NULL DEFAULT 0,
+      daily_items_count INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT NOT NULL DEFAULT '',
+      started_at TEXT NOT NULL DEFAULT (datetime('now')),
+      finished_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS raw_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id INTEGER,
+      source_name TEXT NOT NULL,
+      source_type TEXT NOT NULL DEFAULT 'rss',
+      title TEXT NOT NULL,
+      url TEXT NOT NULL UNIQUE,
+      summary TEXT NOT NULL DEFAULT '',
+      published_at TEXT NOT NULL DEFAULT (datetime('now')),
+      fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+      score INTEGER NOT NULL DEFAULT 0,
+      decision TEXT NOT NULL DEFAULT 'scanned',
+      brief_date TEXT NOT NULL DEFAULT ''
+    );
   `);
+
+  // 兼容已有 SQLite 数据库的增量字段迁移
+  const userCols = new Set(
+    (db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!userCols.has('google_sub')) {
+    db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
+  }
+  if (!userCols.has('avatar_url')) {
+    db.exec('ALTER TABLE users ADD COLUMN avatar_url TEXT');
+  }
+  if (!userCols.has('last_seen_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN last_seen_at TEXT');
+  }
+  db.exec(
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL'
+  );
+
+  const inspCols = new Set(
+    (db.prepare('PRAGMA table_info(inspirations)').all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!inspCols.has('status')) {
+    db.exec("ALTER TABLE inspirations ADD COLUMN status TEXT NOT NULL DEFAULT 'published'");
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_raw_items_brief_date ON raw_items(brief_date)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_raw_items_run_id ON raw_items(run_id)');
 }
 
 export function safeJsonParse<T>(raw: unknown, fallback: T): T {
