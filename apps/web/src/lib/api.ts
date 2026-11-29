@@ -39,22 +39,38 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function apiFetch<T>(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
+  const { timeoutMs = 15_000, ...fetchInit } = init;
   const token = getStoredToken();
-  const headers = new Headers(init.headers);
-  if (!headers.has('Content-Type') && init.body) {
+  const headers = new Headers(fetchInit.headers);
+  if (!headers.has('Content-Type') && fetchInit.body) {
     headers.set('Content-Type', 'application/json');
   }
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(`${resolveApiBase()}${path}`, { ...init, headers });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `请求失败 (${res.status})`);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  if (fetchInit.signal) {
+    fetchInit.signal.addEventListener('abort', () => controller.abort(), { once: true });
   }
-  return data as T;
+
+  try {
+    const res = await fetch(`${resolveApiBase()}${path}`, { ...fetchInit, headers, signal: controller.signal });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error((data as { error?: string }).error || `请求失败 (${res.status})`);
+    }
+    return data as T;
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') {
+      throw new Error('请求超时，请确认后端服务正常运行且网络畅通后重试');
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 export function formatShortDate(dateStr: string): string {

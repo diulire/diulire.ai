@@ -11,16 +11,22 @@ export function AuthModal() {
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [googlePending, setGooglePending] = useState(false);
 
   useEffect(() => {
     setTab(authModalTab);
     setError('');
+    setSubmitting(false);
+    setGooglePending(false);
   }, [authModalTab, authModalOpen]);
 
   if (!authModalOpen) return null;
 
+  const busy = submitting || googlePending;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setError('');
     setSubmitting(true);
     try {
@@ -37,14 +43,15 @@ export function AuthModal() {
   };
 
   const handleGoogleCredential = async (credential: string) => {
+    if (busy) return;
     setError('');
-    setSubmitting(true);
+    setGooglePending(true);
     try {
       await loginWithGoogle(credential);
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setSubmitting(false);
+      setGooglePending(false);
     }
   };
 
@@ -102,10 +109,15 @@ export function AuthModal() {
         <GoogleSignInButton
           clientId={authConfig.google_client_id}
           mode={tab}
-          disabled={submitting}
+          disabled={busy}
           onCredential={handleGoogleCredential}
           onError={(msg) => setError(msg)}
         />
+        {googlePending && (
+          <div style={{ marginTop: 8, textAlign: 'center', fontSize: 12.5, color: 'var(--ink-2)' }}>
+            正在验证 Google 账号...
+          </div>
+        )}
 
         <div className="dl-auth-divider" aria-hidden="true">
           <span>{tab === 'login' ? '或使用邮箱登录' : '或使用邮箱注册'}</span>
@@ -167,7 +179,7 @@ export function AuthModal() {
             </div>
           )}
 
-          <button type="submit" className="dl-btn rose" disabled={submitting} style={{ width: '100%', marginTop: 4 }}>
+          <button type="submit" className="dl-btn rose" disabled={busy} style={{ width: '100%', marginTop: 4 }}>
             {submitting ? '提交中...' : tab === 'login' ? '登录' : '创建免费账号'}
           </button>
         </form>

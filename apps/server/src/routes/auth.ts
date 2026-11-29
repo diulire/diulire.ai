@@ -8,6 +8,8 @@ import { getUserById, requireAuth, signToken, type AuthRequest } from '../middle
 export const authRouter = Router();
 
 const GOOGLE_OAUTH_PASSWORD_SENTINEL = '!google-oauth!';
+const GOOGLE_CERTS_URL = 'https://www.googleapis.com/oauth2/v1/certs';
+const GOOGLE_ISSUERS = ['accounts.google.com', 'https://accounts.google.com'];
 
 function getGoogleClientId(): string {
   return (process.env.GOOGLE_CLIENT_ID || '').trim();
@@ -19,6 +21,69 @@ function getGoogleOAuthClient(clientId: string): OAuth2Client {
     cachedGoogleClient = { clientId, client: new OAuth2Client(clientId) };
   }
   return cachedGoogleClient.client;
+}
+
+let cachedCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+let certsInFlight: Promise<Record<string, string>> | null = null;
+
+async function fetchGoogleCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && cachedCerts && cachedCerts.expiresAt > now) {
+    return cachedCerts.certs;
+  }
+  if (certsInFlight) return certsInFlight;
+
+  certsInFlight = (async () => {
+    try {
+      const res = await fetch(GOOGLE_CERTS_URL, {
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const certs = (await res.json()) as Record<string, string>;
+      if (!certs || Object.keys(certs).length === 0) {
+        throw new Error('Empty Google certs response');
+      }
+      const cc = res.headers.get('cache-control') || '';
+      const maxAgeMatch = cc.match(/max-age=(\d+)/i);
+      const maxAgeSec = maxAgeMatch ? Math.min(21_600, Math.max(300, Number(maxAgeMatch[1]))) : 3600;
+      cachedCerts = { certs, expiresAt: Date.now() + maxAgeSec * 1000 };
+      return certs;
+    } catch (err) {
+      // 网络短暂抖动时，如果内存仍有近期证书则优雅降级复用，避免登录卡死
+      if (cachedCerts) {
+        console.warn('[Diulire.AI Auth] Refreshing Google certs failed, using cached certs:', (err as Error).message);
+        return cachedCerts.certs;
+      }
+      throw new Error(`GOOGLE_CERTS_UNREACHABLE: ${(err as Error).message}`);
+    } finally {
+      certsInFlight = null;
+    }
+  })();
+
+  return certsInFlight;
+}
+
+async function verifyGoogleIdTokenFast(idToken: string, clientId: string) {
+  const client = getGoogleOAuthClient(clientId);
+  let certs = await fetchGoogleCerts(false);
+  try {
+    return await client.verifySignedJwtWithCertsAsync(idToken, certs, clientId, GOOGLE_ISSUERS);
+  } catch (err) {
+    const msg = (err as Error).message || '';
+    // 若 Google 刚好轮换了公钥 kid，强制刷新一次证书后重试
+    if (msg.includes('No pem found')) {
+      certs = await fetchGoogleCerts(true);
+      return await client.verifySignedJwtWithCertsAsync(idToken, certs, clientId, GOOGLE_ISSUERS);
+    }
+    throw err;
+  }
+}
+
+// 服务启动时异步预热 Google 公钥，确保首次登录毫秒级响应
+if (getGoogleClientId()) {
+  fetchGoogleCerts(false).catch(() => {});
 }
 
 const registerSchema = z.object({
@@ -114,11 +179,7 @@ authRouter.post('/google', async (req, res) => {
   }
 
   try {
-    const client = getGoogleOAuthClient(clientId);
-    const ticket = await client.verifyIdToken({
-      idToken: parsed.data.credential,
-      audience: clientId,
-    });
+    const ticket = await verifyGoogleIdTokenFast(parsed.data.credential, clientId);
     const payload = ticket.getPayload();
     if (!payload || !payload.sub || !payload.email) {
       res.status(401).json({ error: '无法从 Google 凭据中读取账号信息' });
@@ -175,7 +236,12 @@ authRouter.post('/google', async (req, res) => {
     const token = signToken(userId);
     res.json({ token, user, is_new_user: isNewUser });
   } catch (err) {
-    console.error('[Diulire.AI Auth] Google ID token verification failed:', (err as Error).message);
+    const msg = (err as Error).message || '';
+    console.error('[Diulire.AI Auth] Google ID token verification failed:', msg);
+    if (msg.startsWith('GOOGLE_CERTS_UNREACHABLE')) {
+      res.status(504).json({ error: '后端连接 Google 公钥验证超时，请检查当前网络或代理后重试' });
+      return;
+    }
     res.status(401).json({ error: 'Google 授权校验失败或已过期，请重试' });
   }
 });
