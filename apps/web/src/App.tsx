@@ -76,6 +76,7 @@ export function App() {
               <Route path="/jiedu" element={<JieduPage />} />
               <Route path="/article/:slug" element={<ArticleDetailPage />} />
               <Route path="/daily" element={<DailyPage />} />
+              <Route path="/daily/:date" element={<DailyPage />} />
               <Route path="/weekly" element={<WeeklyPage />} />
               <Route path="/weekly/:code" element={<WeeklyPage />} />
               <Route path="/topics" element={<TopicsPage />} />

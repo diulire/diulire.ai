@@ -1,11 +1,227 @@
 import bcrypt from 'bcryptjs';
 import { db, initSchema } from './schema.js';
 
+function backfillRichEditorialFields(): void {
+  // 1. 为已有文章补齐示例「一分钟速览」与「延伸参考」（仅在为空时回填，不覆盖人工编辑）
+  const claudeShip = db
+    .prepare("SELECT id, key_takeaways, references_json FROM articles WHERE slug = 'claude-ship-workflow-guide'")
+    .get() as { id?: number; key_takeaways?: string; references_json?: string } | undefined;
+  if (claudeShip?.id && (!claudeShip.key_takeaways || claudeShip.key_takeaways === '[]')) {
+    db.prepare('UPDATE articles SET key_takeaways = ?, references_json = ?, likes_count = MAX(likes_count, 42) WHERE id = ?').run(
+      JSON.stringify([
+        '把 PR 提交后的 CI 排错、主干冲突修复与风格意见收拢封装成声明式发布闭环，减少心流打断。',
+        '实测 120 个端到端测试的 Monorepo 中，78% 的常规 CI 失败可在 4 分钟内自动修好并重跑通过。',
+        '通过仓库内 SHIP_RULES.md 设定安全护栏，真正需要人类拍板的只剩「需求本身有歧义」的架构决策。',
+      ]),
+      JSON.stringify([
+        { title: 'Anthropic Claude Code 官方文档', url: 'https://docs.anthropic.com/', source_name: 'Anthropic Docs' },
+        { title: '声明式 CI/CD 策略设计指南', url: 'https://github.com/features/actions', source_name: 'GitHub' },
+        { title: 'MCP 工具协议与本地沙箱安全模型', url: 'https://modelcontextprotocol.io/', source_name: 'MCP' },
+      ]),
+      claudeShip.id
+    );
+  }
+
+  // 2. 为最新一期存量日报补齐「今天的主线」「其余速查」「轮次」与「扫描数」（仅当 threads 与 quick_items 均为空时）
+  const latestBrief = db
+    .prepare("SELECT id, brief_date, threads, quick_items, scanned_count FROM daily_briefs ORDER BY brief_date DESC LIMIT 1")
+    .get() as { id?: number; brief_date?: string; threads?: string; quick_items?: string; scanned_count?: number } | undefined;
+  if (
+    latestBrief?.id &&
+    (!latestBrief.threads || latestBrief.threads === '[]') &&
+    (!latestBrief.quick_items || latestBrief.quick_items === '[]')
+  ) {
+    const sampleThreads = [
+      {
+        id: 'seed-thread-1',
+        title: 'AI 编程从「辅助写代码」全面跨入「自动验收与放行」',
+        category: 'AI 实操',
+        summary:
+          '从 Anthropic 的 Claude Ship 声明式合并规则，到 Google 开放 Workspace MCP，工程团队正把重点从生成速度转向自动化验证与跨系统权限合规。',
+        items: [
+          {
+            id: 'th-1-1',
+            title: 'Claude Ship 开放 SHIP_RULES.md 声明式放行策略',
+            one_liner: '允许团队在仓库根目录定义测试覆盖与风控红线，满足条件自动变基合并。',
+            key_metrics: '78% CI 失败 4 分钟自愈',
+            useful_for: '独立开发者 / 研发效能团队',
+            category: 'AI 实操',
+            source_name: 'Anthropic',
+            source_url: 'https://www.anthropic.com/',
+            article_slug: 'claude-ship-workflow-guide',
+            is_new: true,
+            round_label: '早间 08:00',
+          },
+          {
+            id: 'th-1-2',
+            title: 'Google 开放 Workspace MCP 与 gwscli 个人免费通道',
+            one_liner: '无需申请复杂的 OAuth 审核，本地 Agent 可直接合规读写 Gmail、Drive 与日历。',
+            key_metrics: '8 款应用 · 日免费 5000 次',
+            useful_for: '个人效率极客 / MCP 开发者',
+            category: '产品发布',
+            source_name: 'Google Developers',
+            source_url: 'https://developers.google.com/',
+            article_slug: 'google-workspace-mcp-gwscli',
+            is_new: true,
+            round_label: '早间 08:00',
+          },
+        ],
+      },
+      {
+        id: 'seed-thread-2',
+        title: '多模态与推理成本同步进入「十分之一」周期',
+        category: '产品发布',
+        summary:
+          '视频生成与语音模型不约而同把价格打到上一代旗舰的 5%–10%，让 24 小时常驻型 Agent 与批量商业视觉生产真正具备算账空间。',
+        items: [
+          {
+            id: 'th-2-1',
+            title: 'Sand.ai MAGI-2 视频模型推理成本压至闭源方案 1/10',
+            one_liner: '采用自回归分块扩散架构，预训练涌现自动分镜与解数独能力，即将开源基础权重。',
+            key_metrics: '1080p 成本 1/10 · 即将开源',
+            useful_for: '视频创作团队 / 多模态研究者',
+            category: '产品发布',
+            source_name: 'Sand.ai',
+            source_url: 'https://sand.ai/',
+            article_slug: 'sand-ai-magi-2-video-model',
+            is_new: false,
+            round_label: '早间 08:00',
+          },
+          {
+            id: 'th-2-2',
+            title: '微软 MAI 七款模型上线：实时语音每分钟低至 $0.01',
+            one_liner: '主打企业 Agent 常驻场景，编程性能达旗舰 96% 而促销期成本仅 5%。',
+            key_metrics: '语音 $0.01/分 · 成本 5%',
+            useful_for: '企业 AI 架构师 / 客服产品经理',
+            category: '产品发布',
+            source_name: 'Microsoft AI',
+            source_url: 'https://microsoft.ai/',
+            article_slug: 'microsoft-mai-seven-models-voice',
+            is_new: false,
+            round_label: '早间 08:00',
+          },
+        ],
+      },
+    ];
+
+    const sampleQuickItems = [
+      {
+        id: 'qk-1',
+        title: 'Midjourney Niji 8 上线：速度翻倍，结构化对象编辑替代 cref',
+        one_liner: '支持上传三视图多角度锁脸，并允许线稿与材质分离替换。',
+        key_metrics: '出图提速 2× · 锁脸更稳',
+        useful_for: '插画师 / 商业视觉设计',
+        category: '商业视觉实战',
+        source_name: 'Midjourney',
+        source_url: 'https://www.midjourney.com/',
+        article_slug: 'midjourney-niji-8-release',
+        is_new: true,
+      },
+      {
+        id: 'qk-2',
+        title: 'Anthropic 推出 Claude「安装为应用」，对话工具一键变桌面端',
+        one_liner: '免打包签名、免填 API Key，直接在授权目录读写本地文件。',
+        key_metrics: '支持 macOS / Windows',
+        useful_for: '非技术创作者 / 效率工具爱好者',
+        category: '产品发布',
+        source_name: 'Anthropic',
+        source_url: 'https://www.anthropic.com/',
+        article_slug: 'claude-install-as-app-desktop',
+        is_new: true,
+      },
+      {
+        id: 'qk-3',
+        title: 'Anthropic 58 家企业访谈：只买账号不改流程几乎无 ROI',
+        one_liner: '67% 受访企业缩减初级标准化招聘，高回报全部来自重构跨部门交接点。',
+        key_metrics: '58 家样本 · 处理时长 19→3.5 分',
+        useful_for: '企业管理者 / FDE 顾问',
+        category: '研究解读',
+        source_name: 'Anthropic Research',
+        source_url: 'https://www.anthropic.com/research',
+        article_slug: 'anthropic-enterprise-ai-58-interviews',
+        is_new: false,
+      },
+      {
+        id: 'qk-4',
+        title: 'Hugging Face 发布轻量级 Agent 评测基准框架',
+        one_liner: '支持一键复现多步工具调用成功率与 Token 账单统计，覆盖 40+ 开源权重。',
+        key_metrics: 'Apache 2.0 · 40+ 模型',
+        useful_for: '算法工程师 / 评测团队',
+        category: '研究解读',
+        source_name: 'Hugging Face Blog',
+        source_url: 'https://huggingface.co/blog',
+        is_new: true,
+      },
+      {
+        id: 'qk-5',
+        title: 'GitHub 开源项目 browser-use 周星暴涨，支持无头多标签并行',
+        one_liner: '将 DOM 语义树压缩 60%，大幅降低浏览器 Agent 的上下文 Token 消耗。',
+        key_metrics: 'Token 降 60% · MIT 协议',
+        useful_for: '自动化开发者 / RPA 团队',
+        category: 'AI 实操',
+        source_name: 'GitHub Trending AI',
+        source_url: 'https://github.com/trending',
+        is_new: true,
+      },
+      {
+        id: 'qk-6',
+        title: '国内多家云厂商同步下调长上下文缓存命中计费',
+        one_liner: '针对 128K 以上重复系统提示词与知识库前缀，缓存命中价格统一降至原价 10%。',
+        key_metrics: '缓存价 1 折 · 128K+',
+        useful_for: 'RAG 与客服应用团队',
+        category: '商业动态',
+        source_name: '机器之心',
+        source_url: 'https://www.jiqizhixin.com/',
+        is_new: false,
+      },
+      {
+        id: 'qk-7',
+        title: 'Notion 团队公开内部 AI Skills 知识工厂防过期机制',
+        one_liner: '给每篇 SOP 文档绑定代码库与负责人心跳检测，超期未确认自动降权。',
+        key_metrics: '文档失效率降 71%',
+        useful_for: '知识管理 / 产品运营',
+        category: '深度',
+        source_name: 'Notion',
+        source_url: 'https://www.notion.so/blog',
+        article_slug: 'notion-team-ai-skills-factory',
+        is_new: false,
+      },
+      {
+        id: 'qk-8',
+        title: 'Simon Willison 实测本地小模型离线运行结构化 JSON 提取',
+        one_liner: '在 16GB 内存 MacBook 上，4B 量化模型已能稳定完成日常网页元数据清洗。',
+        key_metrics: '4B 量化 · 16GB 内存可跑',
+        useful_for: '个人开发者 / 本地 AI 玩家',
+        category: '洞察',
+        source_name: 'Simon Willison',
+        source_url: 'https://simonwillison.net/',
+        is_new: false,
+      },
+    ];
+
+    const sampleRounds = [
+      { label: '下午 16:30', updated_at: `${latestBrief.brief_date} 16:30:00`, added_count: 5 },
+      { label: '早间 08:00', updated_at: `${latestBrief.brief_date} 08:00:00`, added_count: 11 },
+    ];
+
+    db.prepare(
+      'UPDATE daily_briefs SET threads = ?, quick_items = ?, rounds = ?, scanned_count = ? WHERE id = ?'
+    ).run(
+      JSON.stringify(sampleThreads),
+      JSON.stringify(sampleQuickItems),
+      JSON.stringify(sampleRounds),
+      148,
+      latestBrief.id
+    );
+  }
+}
+
 export function seedDatabase(force = false): void {
   initSchema();
 
   const existing = db.prepare('SELECT COUNT(*) as c FROM articles').get() as { c: number };
   if (existing.c > 0 && !force) {
+    backfillRichEditorialFields();
     return;
   }
 

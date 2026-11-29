@@ -1,4 +1,4 @@
-import type { DailyBriefItem, PipelineRun } from '@diulire/shared';
+import type { DailyBriefItem, DailyRoundInfo, DailyThread, PipelineRun } from '@diulire/shared';
 import { db, normalizeRow, safeJsonParse } from '../db/schema.js';
 import { fetchAllSources, fetchArticleSourceExcerpt } from './fetcher.js';
 import {
@@ -47,8 +47,15 @@ const COVER_POOL = [
   '/images/hero-editorial.jpg',
   '/images/weekly-cover.jpg',
   '/images/topic-agents.jpg',
-  '/images/topic-visual.jpg',
 ];
+
+function getRoundLabel(date = new Date()): string {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const hour = date.getHours();
+  const period = hour < 12 ? '早间' : hour < 18 ? '下午' : '晚间';
+  return `${period} ${hh}:${mm}`;
+}
 
 function getRunById(id: number): PipelineRun {
   const row = db.prepare('SELECT * FROM pipeline_runs WHERE id = ?').get(id);
@@ -135,14 +142,14 @@ export async function runIngestionPipeline(options?: {
         );
       }
 
-      // 2. 选取本次抓取中最具代表性的前 35 条交给 Gemini 筛选
+      // 2. 选取本次抓取中最具代表性的前 80 条交给 Gemini 筛选
       const candidateRows = db
         .prepare(
           `SELECT id, source_name, title, url, summary, published_at
            FROM raw_items
            WHERE run_id = ?
            ORDER BY published_at DESC, id DESC
-           LIMIT 35`
+           LIMIT 80`
         )
         .all(runId) as Array<Record<string, unknown>>;
 
@@ -207,10 +214,10 @@ export async function runIngestionPipeline(options?: {
         db.prepare(
           `INSERT INTO articles (
             slug, issue_no, title, subtitle, summary, content_md, bilingual_blocks,
-            category, tags, source_name, source_url, cover_image, read_minutes,
+            key_takeaways, category, tags, source_name, source_url, cover_image, read_minutes,
             is_featured, is_verified, has_podcast, podcast_duration, podcast_audio_url,
             status, published_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, '', '', ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '', '', ?, ?, ?, ?)`
         ).run(
           slug,
           nextIssueNo++,
@@ -219,6 +226,7 @@ export async function runIngestionPipeline(options?: {
           draft.summary,
           draft.content_md,
           JSON.stringify(draft.bilingual_blocks),
+          JSON.stringify(draft.key_takeaways || []),
           draft.category,
           JSON.stringify(draft.tags),
           candidate.source_name,
@@ -236,34 +244,176 @@ export async function runIngestionPipeline(options?: {
         articlesCreated += 1;
       }
 
-      // 4. 写入/合并当日日报（默认 status = 'draft'，不破坏已发布的当日日报状态）
+      // 4. 写入/合并当日三层日报（头条 + 今天的主线 + 其余速查，默认不破坏已发布状态与原有主标题）
+      const roundLabel = getRoundLabel();
+      const itemMeta = { isNew: true, roundLabel, addedAt: nowSql };
+
       const newDailyItems: DailyBriefItem[] = curated.daily_items
         .map((item) => {
           const candidate = candidateByIndex.get(item.source_index);
           if (!candidate) return null;
-          return mapCuratedDailyItem(item, candidate, slugByCandidateIndex.get(item.source_index));
+          return mapCuratedDailyItem(item, candidate, slugByCandidateIndex.get(item.source_index), itemMeta);
         })
         .filter((x): x is DailyBriefItem => Boolean(x));
 
-      let dailyItemsCount = newDailyItems.length;
-      if (newDailyItems.length > 0) {
-        const existingBrief = db.prepare('SELECT id, items, status FROM daily_briefs WHERE brief_date = ?').get(briefDate);
+      const quickByIndex = new Map<number, DailyBriefItem>();
+      for (const q of curated.quick_items) {
+        const candidate = candidateByIndex.get(q.source_index);
+        if (!candidate) continue;
+        quickByIndex.set(q.source_index, mapCuratedDailyItem(q, candidate, slugByCandidateIndex.get(q.source_index), itemMeta));
+      }
+
+      const headlineIndexSet = new Set(curated.daily_items.map((d) => d.source_index));
+      const newThreads: DailyThread[] = curated.threads
+        .map((t, idx) => {
+          const tItems: DailyBriefItem[] = [];
+          for (const ci of t.item_indices) {
+            const existingQuick = quickByIndex.get(ci);
+            if (existingQuick) {
+              tItems.push(existingQuick);
+              continue;
+            }
+            const candidate = candidateByIndex.get(ci);
+            if (!candidate) continue;
+            tItems.push({
+              id: `ai-th-${Date.now()}-${ci}`,
+              title: candidate.title,
+              one_liner: candidate.summary || candidate.title,
+              key_metrics: candidate.source_name,
+              useful_for: 'AI 开发者与行业观察者',
+              category: t.category,
+              source_name: candidate.source_name,
+              source_url: candidate.url,
+              article_slug: slugByCandidateIndex.get(ci),
+              is_new: true,
+              round_label: roundLabel,
+              added_at: nowSql,
+            });
+          }
+          return {
+            id: `thread-${Date.now()}-${idx}`,
+            title: t.title,
+            category: t.category,
+            summary: t.summary,
+            items: tItems,
+          };
+        })
+        .filter((t) => t.items.length > 0);
+
+      const threadUrlSet = new Set(newThreads.flatMap((t) => t.items.map((i) => i.source_url)));
+      const headlineUrlSet = new Set(newDailyItems.map((i) => i.source_url));
+      const newQuickItems: DailyBriefItem[] = [];
+      for (const [ci, qItem] of quickByIndex.entries()) {
+        if (!headlineIndexSet.has(ci) && !headlineUrlSet.has(qItem.source_url) && !threadUrlSet.has(qItem.source_url)) {
+          newQuickItems.push(qItem);
+        }
+      }
+      // 将其余被保留但未进入速查的 kept 线索自动补入速查，放大降噪后的可读量
+      for (const ci of keptSet) {
+        if (headlineIndexSet.has(ci) || quickByIndex.has(ci)) continue;
+        const candidate = candidateByIndex.get(ci);
+        if (!candidate || headlineUrlSet.has(candidate.url) || threadUrlSet.has(candidate.url)) continue;
+        newQuickItems.push({
+          id: `ai-q-${Date.now()}-${ci}`,
+          title: candidate.title,
+          one_liner: candidate.summary || candidate.title,
+          key_metrics: candidate.source_name,
+          useful_for: 'AI 开发者与行业观察者',
+          category: '产品发布',
+          source_name: candidate.source_name,
+          source_url: candidate.url,
+          article_slug: slugByCandidateIndex.get(ci),
+          is_new: true,
+          round_label: roundLabel,
+          added_at: nowSql,
+        });
+      }
+
+      const roundAddedCount =
+        newDailyItems.length +
+        newThreads.reduce((s, t) => s + t.items.length, 0) +
+        newQuickItems.length;
+
+      let dailyItemsCount = roundAddedCount;
+      if (roundAddedCount > 0) {
+        const existingBrief = db
+          .prepare('SELECT id, headline, intro, items, threads, quick_items, rounds, scanned_count, status FROM daily_briefs WHERE brief_date = ?')
+          .get(briefDate);
         if (existingBrief) {
-          const r = normalizeRow<{ id: number; items: string; status: string }>(existingBrief);
-          const prevItems = safeJsonParse<DailyBriefItem[]>(r.items, []);
-          const existingUrls = new Set(prevItems.map((it) => it.source_url).filter(Boolean));
-          const merged = [...newDailyItems.filter((it) => !existingUrls.has(it.source_url)), ...prevItems].slice(0, 15);
-          dailyItemsCount = merged.length;
+          const r = normalizeRow<Record<string, unknown>>(existingBrief);
+          const prevItems = safeJsonParse<DailyBriefItem[]>(r.items, []).map((it) => ({ ...it, is_new: false }));
+          const prevThreads = safeJsonParse<DailyThread[]>(r.threads, []).map((th) => ({
+            ...th,
+            items: (th.items || []).map((it) => ({ ...it, is_new: false })),
+          }));
+          const prevQuick = safeJsonParse<DailyBriefItem[]>(r.quick_items, []).map((it) => ({ ...it, is_new: false }));
+          const prevRounds = safeJsonParse<DailyRoundInfo[]>(r.rounds, []);
+
+          const existingUrls = new Set(
+            [...prevItems, ...prevQuick, ...prevThreads.flatMap((t) => t.items)]
+              .map((it) => it.source_url)
+              .filter(Boolean)
+          );
+          const freshHeadlines = newDailyItems.filter((it) => !existingUrls.has(it.source_url));
+          const freshQuick = newQuickItems.filter((it) => !existingUrls.has(it.source_url));
+          const freshThreads = newThreads
+            .map((t) => ({ ...t, items: t.items.filter((it) => !existingUrls.has(it.source_url)) }))
+            .filter((t) => t.items.length > 0);
+
+          const mergedItems = [...freshHeadlines, ...prevItems].slice(0, 8);
+          const mergedThreads = [...freshThreads, ...prevThreads].slice(0, 6);
+          const mergedQuick = [...freshQuick, ...prevQuick].slice(0, 120);
+          const actualAdded =
+            freshHeadlines.length +
+            freshQuick.length +
+            freshThreads.reduce((s, t) => s + t.items.length, 0);
+          const mergedRounds: DailyRoundInfo[] = [
+            { label: roundLabel, updated_at: nowSql, added_count: actualAdded },
+            ...prevRounds,
+          ].slice(0, 8);
+          const totalScanned = Number(r.scanned_count || 0) + rawScanned;
+          dailyItemsCount =
+            mergedItems.length +
+            mergedThreads.reduce((s, t) => s + t.items.length, 0) +
+            mergedQuick.length;
+
+          // 已有当日主标题/导语时不盲目覆盖
+          const nextHeadline = String(r.headline || '').trim() || curated.headline;
+          const nextIntro = String(r.intro || '').trim() || curated.intro;
+
           db.prepare(
             `UPDATE daily_briefs
-             SET headline = ?, intro = ?, items = ?, updated_at = ?
+             SET headline = ?, intro = ?, items = ?, threads = ?, quick_items = ?, rounds = ?, scanned_count = ?, updated_at = ?
              WHERE id = ?`
-          ).run(curated.headline, curated.intro, JSON.stringify(merged), nowSql, r.id);
+          ).run(
+            nextHeadline,
+            nextIntro,
+            JSON.stringify(mergedItems),
+            JSON.stringify(mergedThreads),
+            JSON.stringify(mergedQuick),
+            JSON.stringify(mergedRounds),
+            totalScanned,
+            nowSql,
+            Number(r.id)
+          );
         } else {
+          const initialRounds: DailyRoundInfo[] = [{ label: roundLabel, updated_at: nowSql, added_count: roundAddedCount }];
           db.prepare(
-            `INSERT INTO daily_briefs (brief_date, headline, intro, items, status, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`
-          ).run(briefDate, curated.headline, curated.intro, JSON.stringify(newDailyItems), publishMode, nowSql, nowSql);
+            `INSERT INTO daily_briefs (brief_date, headline, intro, items, threads, quick_items, rounds, scanned_count, status, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            briefDate,
+            curated.headline,
+            curated.intro,
+            JSON.stringify(newDailyItems),
+            JSON.stringify(newThreads),
+            JSON.stringify(newQuickItems),
+            JSON.stringify(initialRounds),
+            rawScanned,
+            publishMode,
+            nowSql,
+            nowSql
+          );
         }
       }
 

@@ -1,6 +1,6 @@
 export interface FeedSource {
   name: string;
-  type: 'rss' | 'atom' | 'hn_api';
+  type: 'rss' | 'atom' | 'hn_api' | 'github_api';
   url: string;
   limit?: number;
 }
@@ -14,17 +14,28 @@ export interface FetchedFeedItem {
   published_at: string;
 }
 
+function getRecentGithubUrl(): string {
+  const since = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10);
+  return `https://api.github.com/search/repositories?q=(ai+OR+llm+OR+agent+OR+mcp)+pushed:>=${since}&sort=stars&order=desc&per_page=20`;
+}
+
 export const FEED_SOURCES: FeedSource[] = [
   {
     name: 'Hacker News AI',
     type: 'hn_api',
-    url: 'https://hn.algolia.com/api/v1/search_by_date?query=AI%20OR%20LLM%20OR%20Claude%20OR%20OpenAI%20OR%20Gemini%20OR%20Agent&tags=story&numericFilters=points>25&hitsPerPage=35',
-    limit: 35,
+    url: 'https://hn.algolia.com/api/v1/search_by_date?query=AI%20OR%20LLM%20OR%20Claude%20OR%20OpenAI%20OR%20Gemini%20OR%20Agent&tags=story&numericFilters=points>25&hitsPerPage=40',
+    limit: 40,
   },
   {
     name: 'OpenAI Blog',
     type: 'rss',
     url: 'https://openai.com/news/rss.xml',
+    limit: 15,
+  },
+  {
+    name: 'Anthropic News',
+    type: 'rss',
+    url: 'https://www.anthropic.com/news/rss.xml',
     limit: 15,
   },
   {
@@ -58,10 +69,40 @@ export const FEED_SOURCES: FeedSource[] = [
     limit: 15,
   },
   {
+    name: 'MIT Tech Review AI',
+    type: 'rss',
+    url: 'https://www.technologyreview.com/topic/artificial-intelligence/feed',
+    limit: 15,
+  },
+  {
+    name: 'GitHub Trending AI',
+    type: 'github_api',
+    url: getRecentGithubUrl(),
+    limit: 20,
+  },
+  {
     name: 'arXiv cs.AI',
     type: 'atom',
     url: 'https://export.arxiv.org/api/query?search_query=cat:cs.AI+OR+cat:cs.CL&sortBy=submittedDate&sortOrder=descending&max_results=20',
     limit: 20,
+  },
+  {
+    name: '机器之心',
+    type: 'rss',
+    url: 'https://www.jiqizhixin.com/rss',
+    limit: 20,
+  },
+  {
+    name: '量子位',
+    type: 'rss',
+    url: 'https://www.qbitai.com/feed',
+    limit: 20,
+  },
+  {
+    name: '36氪 AI',
+    type: 'rss',
+    url: 'https://36kr.com/feed',
+    limit: 15,
   },
 ];
 
@@ -206,6 +247,35 @@ async function fetchSingleSource(source: FeedSource): Promise<FetchedFeedItem[]>
             url: normalizeUrl(rawUrl),
             summary: excerpt ? `${meta} — ${excerpt}` : meta,
             published_at: toSqlDateTime(h.created_at || ''),
+          };
+        })
+        .filter((i) => i.title && i.url.startsWith('http'));
+    }
+
+    if (source.type === 'github_api') {
+      const json = (await res.json()) as {
+        items?: Array<{
+          full_name?: string;
+          html_url?: string;
+          description?: string;
+          stargazers_count?: number;
+          language?: string;
+          pushed_at?: string;
+        }>;
+      };
+      const repos = json.items || [];
+      return repos
+        .slice(0, source.limit || 20)
+        .map((r) => {
+          const stars = r.stargazers_count ?? 0;
+          const lang = r.language ? `${r.language} · ` : '';
+          return {
+            source_name: source.name,
+            source_type: source.type,
+            title: `${r.full_name || ''} (${stars.toLocaleString()} ★)`,
+            url: normalizeUrl(r.html_url || ''),
+            summary: `${lang}${r.description || 'GitHub 热门 AI 开源项目'}`.slice(0, 320),
+            published_at: toSqlDateTime(r.pushed_at || ''),
           };
         })
         .filter((i) => i.title && i.url.startsWith('http'));

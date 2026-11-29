@@ -21,6 +21,12 @@ export interface BilingualBlock {
   zh: string;
 }
 
+export interface ArticleReference {
+  title: string;
+  url: string;
+  source_name?: string;
+}
+
 export interface Article {
   id: number;
   slug: string;
@@ -30,6 +36,8 @@ export interface Article {
   summary: string;
   content_md: string;
   bilingual_blocks: BilingualBlock[];
+  key_takeaways?: string[];
+  references?: ArticleReference[];
   category: ArticleCategory;
   tags: string[];
   source_name: string;
@@ -43,6 +51,7 @@ export interface Article {
   podcast_audio_url: string;
   status: PublishStatus;
   views_count: number;
+  likes_count?: number;
   published_at: string;
   created_at: string;
   updated_at: string;
@@ -58,6 +67,23 @@ export interface DailyBriefItem {
   source_name: string;
   source_url: string;
   article_slug?: string;
+  is_new?: boolean;
+  round_label?: string;
+  added_at?: string;
+}
+
+export interface DailyThread {
+  id: string;
+  title: string;
+  category: ArticleCategory;
+  summary: string;
+  items: DailyBriefItem[];
+}
+
+export interface DailyRoundInfo {
+  label: string;
+  updated_at: string;
+  added_count: number;
 }
 
 export interface DailyBrief {
@@ -66,9 +92,21 @@ export interface DailyBrief {
   headline: string;
   intro: string;
   items: DailyBriefItem[];
+  threads?: DailyThread[];
+  quick_items?: DailyBriefItem[];
+  rounds?: DailyRoundInfo[];
+  scanned_count?: number;
+  read_minutes?: number;
   status: PublishStatus;
   created_at: string;
   updated_at: string;
+}
+
+export interface UserBriefPrefs {
+  categories: string[];
+  max_items: number;
+  delivery_hour: number;
+  updated_at?: string;
 }
 
 export interface WeeklyIssue {
@@ -315,6 +353,9 @@ export interface HomeTodaySummary {
   updated_at: string;
   updated_time_label: string;
   today_articles_count: number;
+  is_today_daily: boolean;
+  since_ts: string | null;
+  daily_read_minutes: number;
   funnel: {
     scanned: number;
     kept: number;

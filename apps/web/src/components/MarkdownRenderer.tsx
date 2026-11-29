@@ -1,6 +1,80 @@
 import React from 'react';
 
-function renderInline(text: string): React.ReactNode[] {
+export interface TocHeading {
+  id: string;
+  level: 2 | 3;
+  text: string;
+}
+
+function stripInlineSyntax(text: string): string {
+  return text
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .trim();
+}
+
+export function extractToc(content: string): TocHeading[] {
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const headings: TocHeading[] = [];
+  let inCode = false;
+  let idx = 0;
+
+  for (const line of lines) {
+    if (line.trim().startsWith('```')) {
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode) continue;
+    if (line.startsWith('### ')) {
+      headings.push({ id: `sec-${++idx}`, level: 3, text: stripInlineSyntax(line.slice(4)) });
+    } else if (line.startsWith('## ')) {
+      headings.push({ id: `sec-${++idx}`, level: 2, text: stripInlineSyntax(line.slice(3)) });
+    } else if (line.startsWith('# ')) {
+      headings.push({ id: `sec-${++idx}`, level: 2, text: stripInlineSyntax(line.slice(2)) });
+    }
+  }
+  return headings;
+}
+
+function highlightTextSegment(text: string, highlights: string[], baseKey: string): React.ReactNode {
+  if (!highlights.length || !text) return text;
+  const active = highlights.filter((h) => h.length >= 4 && text.includes(h));
+  if (!active.length) return text;
+
+  // 按最先出现的匹配分段高亮，简单稳定
+  let remaining = text;
+  const nodes: React.ReactNode[] = [];
+  let partIdx = 0;
+
+  while (remaining.length > 0) {
+    let bestPos = -1;
+    let bestTerm = '';
+    for (const term of active) {
+      const pos = remaining.indexOf(term);
+      if (pos !== -1 && (bestPos === -1 || pos < bestPos || (pos === bestPos && term.length > bestTerm.length))) {
+        bestPos = pos;
+        bestTerm = term;
+      }
+    }
+    if (bestPos === -1) {
+      nodes.push(remaining);
+      break;
+    }
+    if (bestPos > 0) {
+      nodes.push(remaining.slice(0, bestPos));
+    }
+    nodes.push(
+      <mark key={`${baseKey}-hl-${partIdx++}`} className="dl-hl" title="已划线笔记">
+        {bestTerm}
+      </mark>
+    );
+    remaining = remaining.slice(bestPos + bestTerm.length);
+  }
+  return nodes;
+}
+
+function renderInline(text: string, highlights: string[] = []): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
   const regex = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
   let lastIndex = 0;
@@ -9,11 +83,14 @@ function renderInline(text: string): React.ReactNode[] {
 
   while ((match = regex.exec(text)) !== null) {
     if (match.index > lastIndex) {
-      parts.push(text.slice(lastIndex, match.index));
+      const seg = text.slice(lastIndex, match.index);
+      parts.push(<React.Fragment key={`t-${key++}`}>{highlightTextSegment(seg, highlights, `t-${key}`)}</React.Fragment>);
     }
     const token = match[0];
     if (token.startsWith('**') && token.endsWith('**')) {
-      parts.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
+      parts.push(
+        <strong key={key++}>{highlightTextSegment(token.slice(2, -2), highlights, `b-${key}`)}</strong>
+      );
     } else if (token.startsWith('`') && token.endsWith('`')) {
       parts.push(<code key={key++}>{token.slice(1, -1)}</code>);
     } else if (token.startsWith('[')) {
@@ -31,16 +108,18 @@ function renderInline(text: string): React.ReactNode[] {
     lastIndex = regex.lastIndex;
   }
   if (lastIndex < text.length) {
-    parts.push(text.slice(lastIndex));
+    const tail = text.slice(lastIndex);
+    parts.push(<React.Fragment key={`e-${key++}`}>{highlightTextSegment(tail, highlights, `e-${key}`)}</React.Fragment>);
   }
   return parts;
 }
 
-export function MarkdownRenderer({ content }: { content: string }) {
+export function MarkdownRenderer({ content, highlights = [] }: { content: string; highlights?: string[] }) {
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   const blocks: React.ReactNode[] = [];
   let i = 0;
   let key = 0;
+  let headingIdx = 0;
 
   while (i < lines.length) {
     const line = lines[i];
@@ -67,19 +146,34 @@ export function MarkdownRenderer({ content }: { content: string }) {
       continue;
     }
 
-    // Headings
+    // Headings with stable IDs for TOC & scroll spy
     if (line.startsWith('### ')) {
-      blocks.push(<h3 key={key++}>{renderInline(line.slice(4))}</h3>);
+      const id = `sec-${++headingIdx}`;
+      blocks.push(
+        <h3 key={key++} id={id} style={{ scrollMarginTop: 84 }}>
+          {renderInline(line.slice(4), highlights)}
+        </h3>
+      );
       i++;
       continue;
     }
     if (line.startsWith('## ')) {
-      blocks.push(<h2 key={key++}>{renderInline(line.slice(3))}</h2>);
+      const id = `sec-${++headingIdx}`;
+      blocks.push(
+        <h2 key={key++} id={id} style={{ scrollMarginTop: 84 }}>
+          {renderInline(line.slice(3), highlights)}
+        </h2>
+      );
       i++;
       continue;
     }
     if (line.startsWith('# ')) {
-      blocks.push(<h2 key={key++}>{renderInline(line.slice(2))}</h2>);
+      const id = `sec-${++headingIdx}`;
+      blocks.push(
+        <h2 key={key++} id={id} style={{ scrollMarginTop: 84 }}>
+          {renderInline(line.slice(2), highlights)}
+        </h2>
+      );
       i++;
       continue;
     }
@@ -91,7 +185,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
         quoteLines.push(lines[i].slice(2));
         i++;
       }
-      blocks.push(<blockquote key={key++}>{renderInline(quoteLines.join(' '))}</blockquote>);
+      blocks.push(<blockquote key={key++}>{renderInline(quoteLines.join(' '), highlights)}</blockquote>);
       continue;
     }
 
@@ -99,7 +193,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
     if (/^[-*]\s+/.test(line)) {
       const items: React.ReactNode[] = [];
       while (i < lines.length && /^[-*]\s+/.test(lines[i])) {
-        items.push(<li key={key++}>{renderInline(lines[i].replace(/^[-*]\s+/, ''))}</li>);
+        items.push(<li key={key++}>{renderInline(lines[i].replace(/^[-*]\s+/, ''), highlights)}</li>);
         i++;
       }
       blocks.push(<ul key={key++}>{items}</ul>);
@@ -110,7 +204,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
     if (/^\d+\.\s+/.test(line)) {
       const items: React.ReactNode[] = [];
       while (i < lines.length && /^\d+\.\s+/.test(lines[i])) {
-        items.push(<li key={key++}>{renderInline(lines[i].replace(/^\d+\.\s+/, ''))}</li>);
+        items.push(<li key={key++}>{renderInline(lines[i].replace(/^\d+\.\s+/, ''), highlights)}</li>);
         i++;
       }
       blocks.push(<ol key={key++}>{items}</ol>);
@@ -132,7 +226,7 @@ export function MarkdownRenderer({ content }: { content: string }) {
       paraLines.push(lines[i]);
       i++;
     }
-    blocks.push(<p key={key++}>{renderInline(paraLines.join(' '))}</p>);
+    blocks.push(<p key={key++}>{renderInline(paraLines.join(' '), highlights)}</p>);
   }
 
   return <>{blocks}</>;

@@ -122,9 +122,11 @@ export function DailyPage({ onToast }: { onToast: (m: string) => void }) {
         {briefs.map((b) => (
           <div key={b.id} className="adm-card" style={{ padding: 18, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14 }}>
             <div>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 4, flexWrap: 'wrap' }}>
                 <span className="adm-badge rose">{b.brief_date}</span>
-                <span className="adm-badge ok">{b.items.length} 条目</span>
+                <span className="adm-badge ok">头条 {b.items.length}</span>
+                {b.threads && b.threads.length > 0 && <span className="adm-badge">主线 {b.threads.length}</span>}
+                {b.quick_items && b.quick_items.length > 0 && <span className="adm-badge">速查 {b.quick_items.length}</span>}
                 <span className={`adm-badge ${b.status === 'published' ? 'ok' : 'gold'}`}>
                   {b.status === 'published' ? '已发布' : '草稿'}
                 </span>

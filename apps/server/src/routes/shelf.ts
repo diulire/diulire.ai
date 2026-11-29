@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db, mapArticleRow, normalizeRow } from '../db/schema.js';
+import { db, mapArticleRow, normalizeRow, safeJsonParse } from '../db/schema.js';
 import { requireAuth, type AuthRequest } from '../middleware/auth.js';
 
 export const shelfRouter = Router();
@@ -95,13 +95,54 @@ shelfRouter.delete('/bookmarks/:articleId', (req: AuthRequest, res) => {
 
 shelfRouter.put('/history/:articleId', (req: AuthRequest, res) => {
   const articleId = Number(req.params.articleId);
-  const progress = Math.max(0, Math.min(100, Number(req.body?.progress ?? 100)));
+  const progress = Math.max(0, Math.min(100, Math.round(Number(req.body?.progress ?? 0))));
   db.prepare(
     `INSERT INTO reading_history (user_id, article_id, progress, updated_at)
      VALUES (?, ?, ?, datetime('now'))
-     ON CONFLICT(user_id, article_id) DO UPDATE SET progress = excluded.progress, updated_at = datetime('now')`
+     ON CONFLICT(user_id, article_id) DO UPDATE SET
+       progress = MAX(reading_history.progress, excluded.progress),
+       updated_at = datetime('now')`
   ).run(req.user!.id, articleId, progress);
   res.json({ ok: true, article_id: articleId, progress });
+});
+
+// User personalized daily brief preferences ("我的日报"口味定制)
+shelfRouter.get('/brief-prefs', (req: AuthRequest, res) => {
+  const row = db.prepare('SELECT * FROM user_brief_prefs WHERE user_id = ?').get(req.user!.id);
+  if (!row) {
+    res.json({ prefs: { categories: [], max_items: 30, delivery_hour: 8 } });
+    return;
+  }
+  const r = normalizeRow<Record<string, unknown>>(row);
+  res.json({
+    prefs: {
+      categories: safeJsonParse<string[]>(r.categories, []),
+      max_items: Number(r.max_items || 30),
+      delivery_hour: Number(r.delivery_hour ?? 8),
+      updated_at: String(r.updated_at || ''),
+    },
+  });
+});
+
+shelfRouter.put('/brief-prefs', (req: AuthRequest, res) => {
+  const categories = Array.isArray(req.body?.categories)
+    ? req.body.categories.map((c: unknown) => String(c).trim()).filter(Boolean).slice(0, 10)
+    : [];
+  const maxItems = Math.max(5, Math.min(100, Number(req.body?.max_items ?? 30)));
+  const deliveryHour = Math.max(0, Math.min(23, Number(req.body?.delivery_hour ?? 8)));
+  db.prepare(
+    `INSERT INTO user_brief_prefs (user_id, categories, max_items, delivery_hour, updated_at)
+     VALUES (?, ?, ?, ?, datetime('now'))
+     ON CONFLICT(user_id) DO UPDATE SET
+       categories = excluded.categories,
+       max_items = excluded.max_items,
+       delivery_hour = excluded.delivery_hour,
+       updated_at = datetime('now')`
+  ).run(req.user!.id, JSON.stringify(categories), maxItems, deliveryHour);
+  res.json({
+    ok: true,
+    prefs: { categories, max_items: maxItems, delivery_hour: deliveryHour },
+  });
 });
 
 shelfRouter.post('/notes', (req: AuthRequest, res) => {

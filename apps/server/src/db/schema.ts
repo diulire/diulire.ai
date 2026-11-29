@@ -235,6 +235,15 @@ export function initSchema(): void {
       decision TEXT NOT NULL DEFAULT 'scanned',
       brief_date TEXT NOT NULL DEFAULT ''
     );
+
+    CREATE TABLE IF NOT EXISTS user_brief_prefs (
+      user_id INTEGER PRIMARY KEY,
+      categories TEXT NOT NULL DEFAULT '[]',
+      max_items INTEGER NOT NULL DEFAULT 30,
+      delivery_hour INTEGER NOT NULL DEFAULT 8,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
   `);
 
   // 兼容已有 SQLite 数据库的增量字段迁移
@@ -260,6 +269,36 @@ export function initSchema(): void {
   if (!inspCols.has('status')) {
     db.exec("ALTER TABLE inspirations ADD COLUMN status TEXT NOT NULL DEFAULT 'published'");
   }
+
+  const articleCols = new Set(
+    (db.prepare('PRAGMA table_info(articles)').all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!articleCols.has('key_takeaways')) {
+    db.exec("ALTER TABLE articles ADD COLUMN key_takeaways TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!articleCols.has('references_json')) {
+    db.exec("ALTER TABLE articles ADD COLUMN references_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!articleCols.has('likes_count')) {
+    db.exec('ALTER TABLE articles ADD COLUMN likes_count INTEGER NOT NULL DEFAULT 0');
+  }
+
+  const dailyCols = new Set(
+    (db.prepare('PRAGMA table_info(daily_briefs)').all() as Array<{ name: string }>).map((c) => c.name)
+  );
+  if (!dailyCols.has('threads')) {
+    db.exec("ALTER TABLE daily_briefs ADD COLUMN threads TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!dailyCols.has('quick_items')) {
+    db.exec("ALTER TABLE daily_briefs ADD COLUMN quick_items TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!dailyCols.has('rounds')) {
+    db.exec("ALTER TABLE daily_briefs ADD COLUMN rounds TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!dailyCols.has('scanned_count')) {
+    db.exec('ALTER TABLE daily_briefs ADD COLUMN scanned_count INTEGER NOT NULL DEFAULT 0');
+  }
+
   db.exec('CREATE INDEX IF NOT EXISTS idx_raw_items_brief_date ON raw_items(brief_date)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_raw_items_run_id ON raw_items(run_id)');
 }
@@ -288,6 +327,8 @@ export function mapArticleRow(row: Record<string, unknown>) {
     summary: String(r.summary ?? ''),
     content_md: String(r.content_md ?? ''),
     bilingual_blocks: safeJsonParse(r.bilingual_blocks, []),
+    key_takeaways: safeJsonParse<string[]>(r.key_takeaways, []),
+    references: safeJsonParse(r.references_json, []),
     category: String(r.category),
     tags: safeJsonParse<string[]>(r.tags, []),
     source_name: String(r.source_name ?? ''),
@@ -301,8 +342,36 @@ export function mapArticleRow(row: Record<string, unknown>) {
     podcast_audio_url: String(r.podcast_audio_url ?? ''),
     status: String(r.status ?? 'published'),
     views_count: Number(r.views_count ?? 0),
+    likes_count: Number(r.likes_count ?? 0),
     published_at: String(r.published_at),
     created_at: String(r.created_at),
     updated_at: String(r.updated_at),
+  };
+}
+
+export function mapDailyBriefRow(row: Record<string, unknown>) {
+  const r = normalizeRow<Record<string, unknown>>(row);
+  const items = safeJsonParse<Array<Record<string, unknown>>>(r.items, []);
+  const threads = safeJsonParse<Array<{ items?: unknown[] }>>(r.threads, []);
+  const quickItems = safeJsonParse<Array<Record<string, unknown>>>(r.quick_items, []);
+  const rounds = safeJsonParse(r.rounds, []);
+  const threadItemsCount = threads.reduce((sum, t) => sum + (Array.isArray(t.items) ? t.items.length : 0), 0);
+  const totalCount = items.length + threadItemsCount + quickItems.length;
+  const readMinutes = Math.max(2, Math.min(12, Math.ceil(totalCount / 8) + 1));
+
+  return {
+    id: Number(r.id),
+    brief_date: String(r.brief_date),
+    headline: String(r.headline ?? ''),
+    intro: String(r.intro ?? ''),
+    items,
+    threads,
+    quick_items: quickItems,
+    rounds,
+    scanned_count: Number(r.scanned_count ?? 0),
+    read_minutes: readMinutes,
+    status: String(r.status ?? 'published'),
+    created_at: String(r.created_at ?? ''),
+    updated_at: String(r.updated_at ?? ''),
   };
 }

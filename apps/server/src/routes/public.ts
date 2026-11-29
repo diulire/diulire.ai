@@ -1,11 +1,26 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type { DailyBriefItem } from '@diulire/shared';
-import { db, mapArticleRow, normalizeRow, safeJsonParse } from '../db/schema.js';
+import { db, mapArticleRow, mapDailyBriefRow, normalizeRow, safeJsonParse } from '../db/schema.js';
 import { optionalAuth, type AuthRequest } from '../middleware/auth.js';
 import { getLocalDateIso } from '../pipeline/runner.js';
 
 export const publicRouter = Router();
+
+// 短期内存去重（10 分钟内同访客重复打开同一篇文章不重复累加 views_count）
+const recentArticleViews = new Map<string, number>();
+function shouldCountView(viewerKey: string): boolean {
+  const now = Date.now();
+  const prev = recentArticleViews.get(viewerKey);
+  if (prev && now - prev < 10 * 60 * 1000) return false;
+  recentArticleViews.set(viewerKey, now);
+  if (recentArticleViews.size > 5000) {
+    for (const [k, ts] of recentArticleViews.entries()) {
+      if (now - ts > 10 * 60 * 1000) recentArticleViews.delete(k);
+    }
+  }
+  return true;
+}
 
 const WEEKDAYS_CN = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
@@ -85,15 +100,7 @@ publicRouter.get('/home', optionalAuth, (req: AuthRequest, res) => {
   const latestDailyRow = db
     .prepare("SELECT * FROM daily_briefs WHERE status = 'published' ORDER BY brief_date DESC LIMIT 1")
     .get();
-  const latestDaily = latestDailyRow
-    ? (() => {
-        const r = normalizeRow<Record<string, unknown>>(latestDailyRow);
-        return {
-          ...r,
-          items: safeJsonParse<DailyBriefItem[]>(r.items, []),
-        };
-      })()
-    : null;
+  const latestDaily = latestDailyRow ? mapDailyBriefRow(latestDailyRow as Record<string, unknown>) : null;
 
   const latestWeeklyRow = db
     .prepare("SELECT * FROM weekly_issues WHERE status = 'published' ORDER BY issue_number DESC LIMIT 1")
@@ -189,7 +196,7 @@ publicRouter.get('/home', optionalAuth, (req: AuthRequest, res) => {
       .get(sevenDaysAgo) as { c: number }
   ).c;
 
-  // 最近一次成功或已抓取的流水线记录（用于漏斗「读完 -> 留下」真实统计）
+  // 最近一次成功或已抓取的流水线记录（用于漏斗「读完 -> 留下」真实统计，不再用全站存量拼凑）
   const latestRunRow = db
     .prepare('SELECT raw_scanned, raw_kept, finished_at, started_at FROM pipeline_runs WHERE raw_scanned > 0 ORDER BY id DESC LIMIT 1')
     .get();
@@ -199,11 +206,21 @@ publicRouter.get('/home', optionalAuth, (req: AuthRequest, res) => {
       )
     : null;
 
-  const dailyTotalItems = latestDaily?.items.length || 0;
+  const isTodayDaily = Boolean(latestDaily && latestDaily.brief_date === dateIso);
+  const dailyThreadItemsCount = (latestDaily?.threads || []).reduce((sum, t) => sum + (t.items?.length || 0), 0);
+  const dailyTotalItems = (latestDaily?.items.length || 0) + dailyThreadItemsCount + (latestDaily?.quick_items?.length || 0);
   const funnelKept = Math.max(dailyTotalItems, latestRun?.raw_kept || 0);
   const funnelScanned = latestRun?.raw_scanned
     ? Math.max(latestRun.raw_scanned, funnelKept)
-    : totalArticles + dailyTotalItems + totalInspirations;
+    : Math.max(Number(latestDaily?.scanned_count || 0), funnelKept);
+
+  // 今日/近 24 小时新增灵感数（而非全站灵感总数）
+  const oneDayAgo = formatSqlLocalDateTime(new Date(now.getTime() - 24 * 3600_000));
+  const todayInspirationsCount = (
+    db
+      .prepare("SELECT COUNT(*) as c FROM inspirations WHERE status = 'published' AND published_at >= ?")
+      .get(oneDayAgo) as { c: number }
+  ).c;
 
   // 最近真实更新时间
   const tsCandidates = [
@@ -239,9 +256,17 @@ publicRouter.get('/home', optionalAuth, (req: AuthRequest, res) => {
         .get(effectiveSince) as { c: number }
     ).c;
     const newBriefRows = db
-      .prepare("SELECT items FROM daily_briefs WHERE status = 'published' AND updated_at > ?")
-      .all(effectiveSince) as Array<{ items: string }>;
-    const newDailyItems = newBriefRows.reduce((sum, row) => sum + safeJsonParse<DailyBriefItem[]>(row.items, []).length, 0);
+      .prepare("SELECT items, threads, quick_items FROM daily_briefs WHERE status = 'published' AND updated_at > ?")
+      .all(effectiveSince) as Array<{ items: string; threads?: string; quick_items?: string }>;
+    const newDailyItems = newBriefRows.reduce((sum, row) => {
+      const h = safeJsonParse<DailyBriefItem[]>(row.items, []).length;
+      const q = safeJsonParse<DailyBriefItem[]>(row.quick_items, []).length;
+      const t = safeJsonParse<Array<{ items?: unknown[] }>>(row.threads, []).reduce(
+        (s, th) => s + (Array.isArray(th.items) ? th.items.length : 0),
+        0
+      );
+      return sum + h + q + t;
+    }, 0);
     sinceDelta = {
       articles: newArticles,
       inspirations: newInspirations,
@@ -255,7 +280,11 @@ publicRouter.get('/home', optionalAuth, (req: AuthRequest, res) => {
     settings: getSettingsMap(),
     stats: {
       total_articles: totalArticles,
-      recent_new_count: recent7dArticles > 0 ? recent7dArticles : latestBatchArticles,
+      recent_new_count: sinceDelta
+        ? sinceDelta.articles + sinceDelta.inspirations + (sinceDelta.daily_items > 0 ? 1 : 0)
+        : recent7dArticles > 0
+          ? recent7dArticles
+          : latestBatchArticles,
       total_podcasts: totalPodcasts,
       total_topics: (db.prepare("SELECT COUNT(*) as c FROM topics WHERE status = 'published'").get() as { c: number }).c,
     },
@@ -264,12 +293,15 @@ publicRouter.get('/home', optionalAuth, (req: AuthRequest, res) => {
       date_label: dateLabel,
       updated_at: updatedAt,
       updated_time_label: extractTimeHHmm(updatedAt),
-      today_articles_count: latestBatchArticles,
+      today_articles_count: todayPublishedArticles > 0 ? todayPublishedArticles : latestBatchArticles,
+      is_today_daily: isTodayDaily,
+      since_ts: effectiveSince,
+      daily_read_minutes: latestDaily?.read_minutes || 3,
       funnel: {
         scanned: funnelScanned,
         kept: funnelKept,
-        articles: latestBatchArticles,
-        inspirations: totalInspirations,
+        articles: todayPublishedArticles > 0 ? todayPublishedArticles : latestBatchArticles,
+        inspirations: todayInspirationsCount,
       },
       since_delta: sinceDelta,
       highlights: {
@@ -300,12 +332,13 @@ publicRouter.post('/home/ack', optionalAuth, (req: AuthRequest, res) => {
   res.json({ ok: true, seen_at: nowSql });
 });
 
-// Articles list + filters
+// Articles list + filters + sort
 publicRouter.get('/articles', (req, res) => {
   const category = typeof req.query.category === 'string' ? req.query.category.trim() : '';
   const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  const sort = req.query.sort === 'popular' ? 'popular' : 'latest';
   const page = Math.max(1, Number(req.query.page || 1));
-  const limit = Math.min(100, Math.max(1, Number(req.query.limit || 50)));
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit || 24)));
   const offset = (page - 1) * limit;
 
   const where: string[] = ["status = 'published'"];
@@ -322,9 +355,10 @@ publicRouter.get('/articles', (req, res) => {
   }
 
   const whereSql = `WHERE ${where.join(' AND ')}`;
+  const orderSql = sort === 'popular' ? 'ORDER BY views_count DESC, published_at DESC' : 'ORDER BY published_at DESC, id DESC';
   const total = (db.prepare(`SELECT COUNT(*) as c FROM articles ${whereSql}`).get(...params) as { c: number }).c;
   const rows = db
-    .prepare(`SELECT * FROM articles ${whereSql} ORDER BY published_at DESC LIMIT ? OFFSET ?`)
+    .prepare(`SELECT * FROM articles ${whereSql} ${orderSql} LIMIT ? OFFSET ?`)
     .all(...params, limit, offset) as Record<string, unknown>[];
 
   const catCounts = db
@@ -337,6 +371,7 @@ publicRouter.get('/articles', (req, res) => {
     total,
     page,
     limit,
+    has_more: offset + rows.length < total,
     category_counts: catCounts,
   });
 });
@@ -352,26 +387,57 @@ publicRouter.get('/articles/:slug', optionalAuth, (req: AuthRequest, res) => {
   }
 
   const article = mapArticleRow(row as Record<string, unknown>);
-  db.prepare('UPDATE articles SET views_count = views_count + 1 WHERE id = ?').run(article.id);
-  article.views_count += 1;
+  const viewerKey = `${req.user ? `u:${req.user.id}` : `ip:${req.ip || 'anon'}`}:${article.id}`;
+  if (shouldCountView(viewerKey)) {
+    db.prepare('UPDATE articles SET views_count = views_count + 1 WHERE id = ?').run(article.id);
+    article.views_count += 1;
+  }
 
   const relatedRows = db
     .prepare("SELECT * FROM articles WHERE status = 'published' AND id != ? AND category = ? ORDER BY published_at DESC LIMIT 3")
     .all(article.id, article.category) as Record<string, unknown>[];
 
   let bookmarked = false;
+  let userNotes: Array<{ id: number; quote_text: string; note_text: string; created_at: string }> = [];
   if (req.user) {
     const bm = db
       .prepare('SELECT id FROM bookmarks WHERE user_id = ? AND article_id = ?')
       .get(req.user.id, article.id);
     bookmarked = Boolean(bm);
+    userNotes = (
+      db
+        .prepare('SELECT id, quote_text, note_text, created_at FROM notes WHERE user_id = ? AND article_id = ? ORDER BY created_at DESC')
+        .all(req.user.id, article.id) as Record<string, unknown>[]
+    ).map((n) => {
+      const nr = normalizeRow<Record<string, unknown>>(n);
+      return {
+        id: Number(nr.id),
+        quote_text: String(nr.quote_text),
+        note_text: String(nr.note_text ?? ''),
+        created_at: String(nr.created_at),
+      };
+    });
   }
 
   res.json({
     article,
     related: relatedRows.map(mapArticleRow),
     bookmarked,
+    notes: userNotes,
   });
+});
+
+// Article helpful like ("这篇讲明白了")
+publicRouter.post('/articles/:slug/like', (req, res) => {
+  const row = db
+    .prepare("SELECT id, likes_count FROM articles WHERE slug = ? AND status = 'published'")
+    .get(String(req.params.slug)) as { id?: number; likes_count?: number } | undefined;
+  if (!row?.id) {
+    res.status(404).json({ error: '未找到这篇解读文章' });
+    return;
+  }
+  db.prepare('UPDATE articles SET likes_count = likes_count + 1 WHERE id = ?').run(row.id);
+  res.json({ ok: true, likes_count: Number(row.likes_count || 0) + 1 });
 });
 
 // Daily briefs
@@ -379,14 +445,13 @@ publicRouter.get('/daily', (_req, res) => {
   const rows = db
     .prepare("SELECT * FROM daily_briefs WHERE status = 'published' ORDER BY brief_date DESC LIMIT 30")
     .all() as Record<string, unknown>[];
-  const items = rows.map((row) => {
-    const r = normalizeRow<Record<string, unknown>>(row);
-    return {
-      ...r,
-      items: safeJsonParse(r.items, []),
-    };
-  });
-  res.json({ items });
+  const items = rows.map((row) => mapDailyBriefRow(row));
+  const recentArticles = (
+    db
+      .prepare("SELECT * FROM articles WHERE status = 'published' ORDER BY published_at DESC LIMIT 8")
+      .all() as Record<string, unknown>[]
+  ).map(mapArticleRow);
+  res.json({ items, recent_articles: recentArticles });
 });
 
 publicRouter.get('/daily/:date', (req, res) => {
@@ -397,8 +462,7 @@ publicRouter.get('/daily/:date', (req, res) => {
     res.status(404).json({ error: '未找到该日期的日报' });
     return;
   }
-  const r = normalizeRow<Record<string, unknown>>(row);
-  res.json({ brief: { ...r, items: safeJsonParse(r.items, []) } });
+  res.json({ brief: mapDailyBriefRow(row as Record<string, unknown>) });
 });
 
 // Weekly issues

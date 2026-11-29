@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db, mapArticleRow, normalizeRow, safeJsonParse } from '../db/schema.js';
+import { db, mapArticleRow, mapDailyBriefRow, normalizeRow, safeJsonParse } from '../db/schema.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { FEED_SOURCES } from '../pipeline/fetcher.js';
 import { getGeminiApiKey, getGeminiModel } from '../pipeline/gemini.js';
@@ -216,10 +216,7 @@ adminRouter.delete('/articles/:id', (req, res) => {
 adminRouter.get('/daily', (_req, res) => {
   const rows = db.prepare('SELECT * FROM daily_briefs ORDER BY brief_date DESC').all() as Record<string, unknown>[];
   res.json({
-    items: rows.map((row) => {
-      const r = normalizeRow<Record<string, unknown>>(row);
-      return { ...r, items: safeJsonParse(r.items, []) };
-    }),
+    items: rows.map((row) => mapDailyBriefRow(row)),
   });
 });
 
@@ -233,11 +230,23 @@ adminRouter.post('/daily', (req, res) => {
   }
   try {
     const result = db
-      .prepare('INSERT INTO daily_briefs (brief_date, headline, intro, items, status) VALUES (?, ?, ?, ?, ?)')
-      .run(briefDate, headline, String(b.intro || ''), JSON.stringify(Array.isArray(b.items) ? b.items : []), String(b.status || 'published'));
+      .prepare(
+        `INSERT INTO daily_briefs (brief_date, headline, intro, items, threads, quick_items, rounds, scanned_count, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        briefDate,
+        headline,
+        String(b.intro || ''),
+        JSON.stringify(Array.isArray(b.items) ? b.items : []),
+        JSON.stringify(Array.isArray(b.threads) ? b.threads : []),
+        JSON.stringify(Array.isArray(b.quick_items) ? b.quick_items : []),
+        JSON.stringify(Array.isArray(b.rounds) ? b.rounds : []),
+        Number(b.scanned_count || 0),
+        String(b.status || 'published')
+      );
     const row = db.prepare('SELECT * FROM daily_briefs WHERE id = ?').get(Number(result.lastInsertRowid));
-    const r = normalizeRow<Record<string, unknown>>(row);
-    res.status(201).json({ brief: { ...r, items: safeJsonParse(r.items, []) } });
+    res.status(201).json({ brief: mapDailyBriefRow(row as Record<string, unknown>) });
   } catch (err) {
     res.status(400).json({ error: `创建日报失败（可能该日期已存在）：${(err as Error).message}` });
   }
@@ -245,20 +254,31 @@ adminRouter.post('/daily', (req, res) => {
 
 adminRouter.put('/daily/:id', (req, res) => {
   const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM daily_briefs WHERE id = ?').get(id);
+  if (!existing) {
+    res.status(404).json({ error: '日报不存在' });
+    return;
+  }
+  const cur = mapDailyBriefRow(existing as Record<string, unknown>);
   const b = req.body || {};
   db.prepare(
-    `UPDATE daily_briefs SET brief_date = ?, headline = ?, intro = ?, items = ?, status = ?, updated_at = datetime('now') WHERE id = ?`
+    `UPDATE daily_briefs
+     SET brief_date = ?, headline = ?, intro = ?, items = ?, threads = ?, quick_items = ?, rounds = ?, scanned_count = ?, status = ?, updated_at = datetime('now')
+     WHERE id = ?`
   ).run(
-    String(b.brief_date),
-    String(b.headline),
-    String(b.intro || ''),
-    JSON.stringify(Array.isArray(b.items) ? b.items : []),
-    String(b.status || 'published'),
+    String(b.brief_date ?? cur.brief_date),
+    String(b.headline ?? cur.headline),
+    String(b.intro ?? cur.intro),
+    JSON.stringify(Array.isArray(b.items) ? b.items : cur.items),
+    JSON.stringify(Array.isArray(b.threads) ? b.threads : cur.threads),
+    JSON.stringify(Array.isArray(b.quick_items) ? b.quick_items : cur.quick_items),
+    JSON.stringify(Array.isArray(b.rounds) ? b.rounds : cur.rounds),
+    Number(b.scanned_count ?? cur.scanned_count ?? 0),
+    String(b.status ?? cur.status),
     id
   );
   const row = db.prepare('SELECT * FROM daily_briefs WHERE id = ?').get(id);
-  const r = normalizeRow<Record<string, unknown>>(row);
-  res.json({ brief: { ...r, items: safeJsonParse(r.items, []) } });
+  res.json({ brief: mapDailyBriefRow(row as Record<string, unknown>) });
 });
 
 adminRouter.delete('/daily/:id', (req, res) => {

@@ -22,6 +22,20 @@ export interface CuratedBriefDraft {
     useful_for: string;
     category: ArticleCategory;
   }>;
+  threads: Array<{
+    title: string;
+    category: ArticleCategory;
+    summary: string;
+    item_indices: number[];
+  }>;
+  quick_items: Array<{
+    source_index: number;
+    title: string;
+    one_liner: string;
+    key_metrics: string;
+    useful_for: string;
+    category: ArticleCategory;
+  }>;
   inspirations: Array<{
     source_index: number;
     title: string;
@@ -36,6 +50,7 @@ export interface GeneratedArticleDraft {
   title: string;
   subtitle: string;
   summary: string;
+  key_takeaways: string[];
   category: ArticleCategory;
   tags: string[];
   read_minutes: number;
@@ -157,7 +172,7 @@ export async function curateDailyAndInspirations(
 {
   "headline": "今日日报主标题（18-32字，点出今天最核心的1-2件大事）",
   "intro": "今日导语（40-80字，朋友聊天口吻概括今天值得看的重点）",
-  "kept_indices": [值得留下的所有素材索引数组，去重并剔除水文/无关内容，数量一般为 8-25 条],
+  "kept_indices": [值得留下的所有素材索引数组，去重并剔除水文/无关内容，数量一般为 15-45 条],
   "top_article_indices": [从 kept_indices 中挑出最值得写深度解读的 1-2 条索引，按重要性排序],
   "daily_items": [
     {
@@ -166,6 +181,24 @@ export async function curateDailyAndInspirations(
       "one_liner": "一句话讲清发生了什么及为什么重要（40-80字）",
       "key_metrics": "关键数字/时间/开源协议/价格等硬信息（如无明确数字则写核心亮点，15-35字）",
       "useful_for": "对哪类人最有用（如：独立开发者 / AI 应用产品经理 / 算法工程师）",
+      "category": "只能从以下分类中选一个：${categoriesList}"
+    }
+  ],
+  "threads": [
+    {
+      "title": "今天的一条事件主线标题（把 2-4 条相关线索聚合成一条叙事主线，15-28字）",
+      "category": "只能从以下分类中选一个：${categoriesList}",
+      "summary": "用 2 句话串联这几条线索背后的共同趋势或因果（50-100字）",
+      "item_indices": [属于该主线的素材索引数组，2-4 个]
+    }
+  ],
+  "quick_items": [
+    {
+      "source_index": 对应素材索引数字（未进入 daily_items 的其余值得速查的线索）,
+      "title": "精炼中文标题（16-30字）",
+      "one_liner": "一句话摘要（30-60字）",
+      "key_metrics": "关键数字或核心亮点（10-25字）",
+      "useful_for": "对哪类人有用（10-20字）",
       "category": "只能从以下分类中选一个：${categoriesList}"
     }
   ],
@@ -182,7 +215,9 @@ export async function curateDailyAndInspirations(
 }
 
 要求：
-- daily_items 选出最具信息密度的 5-8 条，按重要性降序排列；
+- daily_items 选出最具信息密度的 4 条头条，按重要性降序排列；
+- threads 聚合 2-4 条当日核心主线，每条主线包含 2-4 个关联线索索引；
+- quick_items 整理 12-30 条高密度速查条目，覆盖剩余值得关注的动态；
 - inspirations 提炼 2-3 条真正可动手尝试的实用玩法；
 - top_article_indices 至少 1 条、最多 2 条。
 
@@ -199,19 +234,43 @@ ${listText}`;
     ? raw.top_article_indices.map(Number).filter((i) => validIndexSet.has(i)).slice(0, 2)
     : keptIndices.slice(0, 1);
 
+  const mapRawItem = (item: CuratedBriefDraft['daily_items'][number]) => ({
+    source_index: Number(item.source_index),
+    title: String(item.title || '').trim(),
+    one_liner: String(item.one_liner || '').trim(),
+    key_metrics: String(item.key_metrics || '').trim(),
+    useful_for: String(item.useful_for || 'AI 开发者与产品团队').trim(),
+    category: normalizeCategory(item.category),
+  });
+
   const dailyItems = Array.isArray(raw.daily_items)
     ? raw.daily_items
         .filter((item) => item && validIndexSet.has(Number(item.source_index)))
-        .slice(0, 8)
-        .map((item) => ({
-          source_index: Number(item.source_index),
-          title: String(item.title || '').trim(),
-          one_liner: String(item.one_liner || '').trim(),
-          key_metrics: String(item.key_metrics || '').trim(),
-          useful_for: String(item.useful_for || 'AI 开发者与产品团队').trim(),
-          category: normalizeCategory(item.category),
-        }))
+        .slice(0, 6)
+        .map(mapRawItem)
         .filter((item) => item.title && item.one_liner)
+    : [];
+
+  const threads = Array.isArray(raw.threads)
+    ? raw.threads
+        .slice(0, 4)
+        .map((t) => ({
+          title: String(t?.title || '').trim(),
+          category: normalizeCategory(t?.category),
+          summary: String(t?.summary || '').trim(),
+          item_indices: Array.isArray(t?.item_indices)
+            ? t.item_indices.map(Number).filter((i) => validIndexSet.has(i)).slice(0, 5)
+            : [],
+        }))
+        .filter((t) => t.title && t.item_indices.length > 0)
+    : [];
+
+  const quickItems = Array.isArray(raw.quick_items)
+    ? raw.quick_items
+        .filter((item) => item && validIndexSet.has(Number(item.source_index)))
+        .slice(0, 40)
+        .map(mapRawItem)
+        .filter((item) => item.title)
     : [];
 
   const inspirations = Array.isArray(raw.inspirations)
@@ -229,12 +288,23 @@ ${listText}`;
         .filter((item) => item.title && item.before_text && item.after_text)
     : [];
 
+  const allKept = Array.from(
+    new Set([
+      ...keptIndices,
+      ...dailyItems.map((d) => d.source_index),
+      ...quickItems.map((q) => q.source_index),
+      ...threads.flatMap((t) => t.item_indices),
+    ])
+  );
+
   return {
     headline: String(raw.headline || `${briefDate} AI 每日精选动态`).trim(),
     intro: String(raw.intro || '每天替你读完全球 AI 一手动态，筛出真正值得知道的几件事。').trim(),
-    kept_indices: Array.from(new Set([...keptIndices, ...dailyItems.map((d) => d.source_index)])),
+    kept_indices: allKept,
     top_article_indices: topArticleIndices.length > 0 ? topArticleIndices : dailyItems.slice(0, 1).map((d) => d.source_index),
     daily_items: dailyItems,
+    threads,
+    quick_items: quickItems,
     inspirations,
   };
 }
@@ -277,6 +347,9 @@ ${sourceExcerpt || '（未能抓取完整正文，请严格基于标题与摘要
     title: String(raw.title || candidate.title).trim(),
     subtitle: String(raw.subtitle || '').trim(),
     summary: String(raw.summary || candidate.summary || candidate.title).trim(),
+    key_takeaways: Array.isArray(raw.key_takeaways)
+      ? raw.key_takeaways.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 4)
+      : [],
     category: normalizeCategory(raw.category),
     tags: Array.isArray(raw.tags) && raw.tags.length > 0 ? raw.tags.map(String).slice(0, 5) : ['AI 动态'],
     read_minutes: Math.max(4, Math.min(20, Number(raw.read_minutes) || 8)),
@@ -293,7 +366,8 @@ ${sourceExcerpt || '（未能抓取完整正文，请严格基于标题与摘要
 export function mapCuratedDailyItem(
   item: CuratedBriefDraft['daily_items'][number],
   candidate: CurateCandidateInput,
-  articleSlug?: string
+  articleSlug?: string,
+  meta?: { isNew?: boolean; roundLabel?: string; addedAt?: string }
 ): DailyBriefItem {
   return {
     id: `ai-${Date.now()}-${item.source_index}`,
@@ -305,5 +379,8 @@ export function mapCuratedDailyItem(
     source_name: candidate.source_name,
     source_url: candidate.url,
     article_slug: articleSlug,
+    is_new: meta?.isNew ?? true,
+    round_label: meta?.roundLabel,
+    added_at: meta?.addedAt,
   };
 }
